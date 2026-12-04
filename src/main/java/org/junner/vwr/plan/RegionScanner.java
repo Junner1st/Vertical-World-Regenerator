@@ -30,10 +30,12 @@ public final class RegionScanner {
                 if (!name.matches()) continue;
                 int regionX = Integer.parseInt(name.group(1));
                 int regionZ = Integer.parseInt(name.group(2));
+                long size = Files.size(file);
+                if (size == 0) continue;
                 byte[] header = new byte[4096];
                 try (InputStream input = Files.newInputStream(file)) {
                     if (input.readNBytes(header, 0, header.length) != header.length) {
-                        throw new IOException("Truncated region header: " + file);
+                        throw new IOException("Truncated region header (" + size + " bytes; expected at least 4096): " + file);
                     }
                 }
                 ByteBuffer locations = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN);
@@ -42,7 +44,7 @@ public final class RegionScanner {
                     int sector = entry >>> 8;
                     int count = entry & 255;
                     if (sector == 0 && count == 0) continue;
-                    if (sector < 2 || count == 0 || (long) sector * 4096 >= Files.size(file)) {
+                    if (sector < 2 || count == 0 || (long) sector * 4096 >= size) {
                         throw new IOException("Invalid chunk location in " + file + " at slot " + slot);
                     }
                     chunks.add(new ChunkSelection(regionX * 32 + slot % 32, regionZ * 32 + slot / 32));

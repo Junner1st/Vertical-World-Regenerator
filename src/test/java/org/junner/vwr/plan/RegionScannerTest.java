@@ -11,6 +11,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RegionScannerTest {
     @TempDir Path directory;
@@ -38,5 +39,18 @@ class RegionScannerTest {
         ByteBuffer.wrap(region).putInt(0x00000401);
         Files.write(directory.resolve("r.0.0.mca"), region);
         assertThrows(IOException.class, () -> RegionScanner.scan(directory));
+    }
+
+    @Test
+    void ignoresEmptyRegionPlaceholders() throws IOException {
+        Files.createFile(directory.resolve("r.8.19.mca"));
+        assertEquals(Set.of(), RegionScanner.scan(directory));
+    }
+
+    @Test
+    void reportsTheSizeOfAPartialHeader() throws IOException {
+        Files.write(directory.resolve("r.8.19.mca"), new byte[100]);
+        IOException error = assertThrows(IOException.class, () -> RegionScanner.scan(directory));
+        assertTrue(error.getMessage().contains("100 bytes"));
     }
 }
