@@ -34,7 +34,7 @@ public final class ShadowGenerationEvents {
             manifestPath = Path.of(configured).toAbsolutePath().normalize();
             manifest = GenerationManifest.read(manifestPath);
             manifest.chunks.sort(MortonOrder.COMPARATOR);
-            manifest.state = "generating";
+            if (!manifest.state.equals("generation_paused")) manifest.state = "generating";
             manifest.write(manifestPath);
             lastCheckpoint = System.nanoTime();
         } catch (IOException error) {
@@ -44,7 +44,7 @@ public final class ShadowGenerationEvents {
 
     @SubscribeEvent
     public static void tick(ServerTickEvent.Post event) {
-        if (manifest == null) return;
+        if (manifest == null || manifest.state.equals("generation_paused")) return;
         MinecraftServer server = event.getServer();
         ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(manifest.dimension));
         ServerLevel level = server.getLevel(key);
@@ -54,7 +54,7 @@ public final class ShadowGenerationEvents {
         }
         try {
             int batch = 0;
-            while (manifest.completed < manifest.chunks.size() && batch < 4 && event.hasTime()) {
+            while (manifest.completed < manifest.chunks.size() && batch < 4 && (batch == 0 || event.hasTime())) {
                 var position = manifest.chunks.get(manifest.completed);
                 level.getChunk(position.x(), position.z());
                 manifest.completed++;
@@ -74,6 +74,13 @@ public final class ShadowGenerationEvents {
         } catch (Exception error) {
             fail(server, error.toString());
         }
+    }
+
+    public static boolean setPaused(boolean paused) throws IOException {
+        if (manifest == null) return false;
+        manifest.state = paused ? "generation_paused" : "generating";
+        manifest.write(manifestPath);
+        return true;
     }
 
     private static void fail(MinecraftServer server, String message) {

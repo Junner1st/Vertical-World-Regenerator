@@ -1,6 +1,8 @@
 package dev.junner.vwr.job;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,11 +35,32 @@ public final class ShadowLauncher {
         return result;
     }
 
-    public static Process start(String worldName, Path manifest, Path logFile) throws IOException {
+    public static List<String> currentCommand() throws IOException {
+        Path proc = Path.of("/proc/self/cmdline");
+        if (Files.isReadable(proc)) {
+            byte[] bytes = Files.readAllBytes(proc);
+            List<String> values = new ArrayList<>();
+            int begin = 0;
+            for (int i = 0; i < bytes.length; i++) {
+                if (bytes[i] == 0) {
+                    if (i > begin) values.add(new String(bytes, begin, i - begin, StandardCharsets.UTF_8));
+                    begin = i + 1;
+                }
+            }
+            if (!values.isEmpty()) return values;
+        }
         ProcessHandle.Info info = ProcessHandle.current().info();
         String executable = info.command().orElseThrow(() -> new IOException("Cannot determine Java executable"));
-        List<String> args = List.of(info.arguments().orElseThrow(() -> new IOException("Cannot determine server arguments")));
-        List<String> command = command(executable, args, worldName, manifest);
+        String[] arguments = info.arguments().orElseThrow(() -> new IOException("Cannot determine server arguments"));
+        List<String> result = new ArrayList<>();
+        result.add(executable);
+        result.addAll(List.of(arguments));
+        return result;
+    }
+
+    public static Process start(String worldName, Path manifest, Path logFile) throws IOException {
+        List<String> current = currentCommand();
+        List<String> command = command(current.getFirst(), current.subList(1, current.size()), worldName, manifest);
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());

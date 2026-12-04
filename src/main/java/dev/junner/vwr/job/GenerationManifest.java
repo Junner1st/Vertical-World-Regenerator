@@ -19,6 +19,11 @@ public final class GenerationManifest {
     public String dimension;
     public List<ChunkSelection> chunks = new ArrayList<>();
     public int completed;
+    public int minY;
+    public int maxY;
+    public int relit;
+    public String backup = "";
+    public String shadow = "";
     public String state = "pending";
     public String error = "";
 
@@ -26,7 +31,7 @@ public final class GenerationManifest {
         try (Reader reader = Files.newBufferedReader(path)) {
             GenerationManifest manifest = GSON.fromJson(reader, GenerationManifest.class);
             if (manifest == null || ResourceLocation.tryParse(manifest.dimension) == null || manifest.chunks == null
-                    || manifest.chunks.isEmpty() || manifest.completed < 0 || manifest.completed > manifest.chunks.size()) {
+                    || manifest.chunks.isEmpty() || manifest.completed < 0 || manifest.completed > manifest.chunks.size() || manifest.minY > manifest.maxY || manifest.relit < 0 || manifest.relit > manifest.chunks.size()) {
                 throw new IOException("Invalid VWR generation manifest");
             }
             return manifest;

@@ -23,12 +23,22 @@ class ShadowWorldTest {
         Files.writeString(original.resolve("region/r.0.0.mca"), "terrain");
         Files.createDirectories(original.resolve("playerdata"));
         Files.writeString(original.resolve("playerdata/player.dat"), "player");
+        Files.createDirectories(original.resolve("vwr-backup-old"));
+        Files.writeString(original.resolve("vwr-backup-old/r.0.0.mca"), "backup");
         Path shadow = temp.resolve("world_vwr_shadow");
         ShadowWorld.prepare(original, shadow);
         assertEquals("seed and settings", Files.readString(shadow.resolve("level.dat")));
         assertEquals("pack", Files.readString(shadow.resolve("datapacks/custom.zip")));
         assertFalse(Files.exists(shadow.resolve("region")));
         assertFalse(Files.exists(shadow.resolve("playerdata")));
+        assertFalse(Files.exists(shadow.resolve("vwr-backup-old")));
+    }
+
+    @Test
+    void readsTheCurrentJavaCommand() throws IOException {
+        List<String> command = ShadowLauncher.currentCommand();
+        assertFalse(command.isEmpty());
+        assertTrue(command.getFirst().contains("java"));
     }
 
     @Test

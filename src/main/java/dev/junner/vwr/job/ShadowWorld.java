@@ -40,7 +40,7 @@ public final class ShadowWorld {
     private static boolean skip(Path relative) {
         for (Path part : relative) {
             String name = part.toString();
-            if (TERRAIN_DIRECTORIES.contains(name) || PRIVATE_DIRECTORIES.contains(name)) return true;
+            if (TERRAIN_DIRECTORIES.contains(name) || PRIVATE_DIRECTORIES.contains(name) || name.startsWith("vwr-")) return true;
         }
         String leaf = relative.getFileName().toString();
         return leaf.equals("session.lock") || leaf.startsWith("vwr-") || leaf.equals("vwr-plan.json");
