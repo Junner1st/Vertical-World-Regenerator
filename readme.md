@@ -33,7 +33,7 @@ All commands require operator permission level 2 or higher. `/vwr start` and `/v
 | `/vwr pause` | Pause generation or relighting in the currently running process. |
 | `/vwr resume` | Resume a paused generation or relighting job. |
 | `/vwr status` | Show the saved job state and generation progress. |
-| `/vwr verify` | Confirm the saved chunks, lighting, and heightmaps after restart. |
+| `/vwr verify` | Confirm saved chunks, lighting, heightmaps, and preserved mod attachment keys after restart. |
 | `/vwr rollback` | Stop the server and restore the affected region, entity, and POI files from backup. |
 
 The CSV format is `x,z`, with an optional `x,z` header, blank lines, and `#` comments. Only chunks with saved `minecraft:full` status are eligible. This prevents partially generated ProtoChunks from being treated as existing terrain.
