@@ -25,6 +25,14 @@ class RegionScannerTest {
     }
 
     @Test
+    void acceptsAnUnpaddedFinalSector() throws IOException {
+        byte[] region = new byte[2 * 4096 + 100];
+        ByteBuffer.wrap(region).putInt(0x00000201);
+        Files.write(directory.resolve("r.0.0.mca"), region);
+        assertEquals(Set.of(new ChunkSelection(0, 0)), RegionScanner.scan(directory));
+    }
+
+    @Test
     void rejectsCorruptLocationTable() throws IOException {
         byte[] region = new byte[8192];
         ByteBuffer.wrap(region).putInt(0x00000401);

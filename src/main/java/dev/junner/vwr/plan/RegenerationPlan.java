@@ -64,7 +64,8 @@ public final class RegenerationPlan {
 
     public Set<ChunkSelection> selectedChunks(MinecraftServer server) throws IOException {
         Path root = root(server);
-        Set<ChunkSelection> existing = RegionScanner.scan(dimensionPath(server).resolve("region"));
+        Path region = dimensionPath(server).resolve("region");
+        Set<ChunkSelection> existing = FullChunkScanner.scan(region, RegionScanner.scan(region));
         if (selection.equals("existing")) return existing;
         Path file = root.resolve(csv).normalize();
         if (!file.startsWith(root) || !Files.isRegularFile(file)) throw new IOException("CSV must be a file inside the world directory");

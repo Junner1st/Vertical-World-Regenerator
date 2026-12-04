@@ -42,7 +42,7 @@ public final class RegionScanner {
                     int sector = entry >>> 8;
                     int count = entry & 255;
                     if (sector == 0 && count == 0) continue;
-                    if (sector < 2 || count == 0 || (long) (sector + count) * 4096 > Files.size(file)) {
+                    if (sector < 2 || count == 0 || (long) sector * 4096 >= Files.size(file)) {
                         throw new IOException("Invalid chunk location in " + file + " at slot " + slot);
                     }
                     chunks.add(new ChunkSelection(regionX * 32 + slot % 32, regionZ * 32 + slot / 32));
