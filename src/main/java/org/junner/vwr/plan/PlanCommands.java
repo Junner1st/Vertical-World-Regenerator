@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -32,8 +33,8 @@ public final class PlanCommands {
     public static void register(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("vwr").requires(source -> source.hasPermission(2))
-                .then(Commands.literal("world").then(Commands.argument("dimension", StringArgumentType.word())
-                        .executes(ctx -> update(ctx.getSource(), plan -> plan.dimension = StringArgumentType.getString(ctx, "dimension")))))
+                .then(Commands.literal("world").then(Commands.argument("dimension", ResourceLocationArgument.id())
+                        .executes(ctx -> update(ctx.getSource(), plan -> plan.dimension = ResourceLocationArgument.getId(ctx, "dimension").toString()))))
                 .then(Commands.literal("height").then(Commands.argument("min", IntegerArgumentType.integer())
                         .then(Commands.argument("max", IntegerArgumentType.integer())
                                 .executes(ctx -> update(ctx.getSource(), plan -> {
