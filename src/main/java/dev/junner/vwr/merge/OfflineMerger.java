@@ -1,9 +1,13 @@
 package dev.junner.vwr.merge;
 
 import dev.junner.vwr.plan.ChunkSelection;
+import dev.junner.vwr.plan.FullChunkScanner;
+import dev.junner.vwr.plan.RegionScanner;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.storage.RegionFile;
@@ -34,9 +38,28 @@ public final class OfflineMerger {
     public static int merge(Path originalRegion, Path generatedRegion, Path backup, Collection<ChunkSelection> selected,
                             int minY, int maxY, MergeOptions options) throws IOException {
         if (minY > maxY || Files.exists(backup)) throw new IOException("Invalid height range or backup already exists");
+        RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
+        Set<ChunkSelection> selectedSet = new HashSet<>(selected);
+        Map<String, Set<Long>> imported = options.mergeStructures()
+                ? collectStarts(generatedRegion, selected, minY, maxY, info) : Map.of();
+        Map<String, Set<Long>> removed = options.mergeStructures()
+                ? collectStarts(originalRegion, selected, minY, maxY, info) : Map.of();
+        Map<ChunkSelection, Map<String, Set<Long>>> importedReferences = options.mergeStructures()
+                ? collectReferenceFootprint(generatedRegion, selected, minY, maxY, info) : Map.of();
+        Map<ChunkSelection, Map<String, Set<Long>>> removedReferences = options.mergeStructures()
+                ? collectReferenceFootprint(originalRegion, selected, minY, maxY, info) : Map.of();
+        Set<ChunkSelection> referenceNeighbors = new HashSet<>(importedReferences.keySet());
+        referenceNeighbors.addAll(removedReferences.keySet());
+        referenceNeighbors.removeAll(selectedSet);
+        referenceNeighbors.retainAll(RegionScanner.scan(originalRegion));
+        referenceNeighbors = FullChunkScanner.scan(originalRegion, referenceNeighbors);
+        Set<ChunkSelection> backedUpChunks = new HashSet<>(selectedSet);
+        backedUpChunks.addAll(referenceNeighbors);
+        Set<String> selectedRegions = new TreeSet<>();
+        for (ChunkSelection chunk : selected) selectedRegions.add(regionName(chunk));
         Files.createDirectories(backup);
         Set<String> regions = new TreeSet<>();
-        for (ChunkSelection chunk : selected) regions.add(regionName(chunk));
+        for (ChunkSelection chunk : backedUpChunks) regions.add(regionName(chunk));
         Path originalPoi = originalRegion.getParent().resolve("poi");
         Path poiBackup = Files.createDirectory(backup.resolve("poi"));
         Path originalEntities = originalRegion.getParent().resolve("entities");
@@ -53,13 +76,13 @@ public final class OfflineMerger {
             }
             Path original = originalRegion.resolve(name);
             Path generated = generatedRegion.resolve(name);
-            if (!Files.isRegularFile(original) || !Files.isRegularFile(generated)) {
+            if (!Files.isRegularFile(original) || (selectedRegions.contains(name) && !Files.isRegularFile(generated))) {
                 throw new IOException("Missing original or generated region: " + name);
             }
             Files.copy(original, backup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
         }
         // Oversized chunks may use external .mcc files, so preserve them too.
-        for (ChunkSelection chunk : selected) {
+        for (ChunkSelection chunk : backedUpChunks) {
             String name = "c." + chunk.x() + "." + chunk.z() + ".mcc";
             Path original = originalRegion.resolve(name);
             if (Files.isRegularFile(original)) Files.copy(original, backup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
@@ -69,13 +92,8 @@ public final class OfflineMerger {
             }
         }
         int completed = 0;
-        RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
         try {
-            Map<String, Set<Long>> imported = options.mergeStructures()
-                    ? collectStarts(generatedRegion, selected, minY, maxY, info) : Map.of();
-            Map<String, Set<Long>> removed = options.mergeStructures()
-                    ? collectStarts(originalRegion, selected, minY, maxY, info) : Map.of();
-            for (String name : regions) {
+            for (String name : selectedRegions) {
                 try (RegionFile original = new RegionFile(info, originalRegion.resolve(name), originalRegion, true);
                      RegionFile generated = new RegionFile(info, generatedRegion.resolve(name), generatedRegion, false)) {
                     for (ChunkSelection selectedChunk : selected) {
@@ -94,8 +112,11 @@ public final class OfflineMerger {
                     original.flush();
                 }
             }
+            if (options.mergeStructures()) {
+                mergeReferences(originalRegion, referenceNeighbors, importedReferences, removedReferences, info);
+            }
             if (options.mergeEntities()) {
-                mergeEntities(originalEntities, generatedEntities, regions, selected, minY, maxY);
+                mergeEntities(originalEntities, generatedEntities, selectedRegions, selected, minY, maxY);
             }
             return completed;
         } catch (IOException | RuntimeException failure) {
@@ -168,6 +189,82 @@ public final class OfflineMerger {
                     if (!result.equals(read(original, pos))) throw new IOException("Entity read-back verification failed for " + pos);
                 }
                 original.flush();
+            }
+        }
+    }
+
+    private static Map<ChunkSelection, Map<String, Set<Long>>> collectReferenceFootprint(
+            Path directory, Collection<ChunkSelection> selected, int minY, int maxY,
+            RegionStorageInfo info) throws IOException {
+        Map<ChunkSelection, Map<String, Set<Long>>> footprint = new HashMap<>();
+        Set<String> regions = new TreeSet<>();
+        for (ChunkSelection chunk : selected) regions.add(regionName(chunk));
+        for (String name : regions) {
+            try (RegionFile region = new RegionFile(info, directory.resolve(name), directory, false)) {
+                for (ChunkSelection chunk : selected) {
+                    if (!regionName(chunk).equals(name)) continue;
+                    CompoundTag tag = read(region, new ChunkPos(chunk.x(), chunk.z()));
+                    if (tag == null) throw new IOException("Missing selected chunk " + chunk);
+                    CompoundTag starts = tag.getCompound("structures").getCompound("starts");
+                    for (String id : StructureMerge.startsInside(tag, minY, maxY)) {
+                        ListTag children = starts.getCompound(id).getList("Children", Tag.TAG_COMPOUND);
+                        for (Tag entry : children) {
+                            int[] box = ((CompoundTag) entry).getIntArray("BB");
+                            int minX = Math.floorDiv(box[0], 16);
+                            int maxX = Math.floorDiv(box[3], 16);
+                            int minZ = Math.floorDiv(box[2], 16);
+                            int maxZ = Math.floorDiv(box[5], 16);
+                            if (minX > maxX || minZ > maxZ
+                                    || ((long) maxX - minX + 1) * ((long) maxZ - minZ + 1) > 4096) {
+                                throw new IOException("Invalid or oversized structure footprint: " + id);
+                            }
+                            for (int x = minX; x <= maxX; x++) {
+                                for (int z = minZ; z <= maxZ; z++) {
+                                    footprint.computeIfAbsent(new ChunkSelection(x, z), ignored -> new HashMap<>())
+                                            .computeIfAbsent(id, ignored -> new HashSet<>()).add(new ChunkPos(chunk.x(), chunk.z()).toLong());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return footprint;
+    }
+
+    private static void mergeReferences(Path originalRegion, Set<ChunkSelection> neighbors,
+                                        Map<ChunkSelection, Map<String, Set<Long>>> imported,
+                                        Map<ChunkSelection, Map<String, Set<Long>>> removed,
+                                        RegionStorageInfo info) throws IOException {
+        Set<String> regions = new TreeSet<>();
+        for (ChunkSelection chunk : neighbors) regions.add(regionName(chunk));
+        for (String name : regions) {
+            try (RegionFile region = new RegionFile(info, originalRegion.resolve(name), originalRegion, true)) {
+                for (ChunkSelection chunk : neighbors) {
+                    if (!regionName(chunk).equals(name)) continue;
+                    ChunkPos pos = new ChunkPos(chunk.x(), chunk.z());
+                    CompoundTag tag = read(region, pos);
+                    if (tag == null) throw new IOException("Missing structure reference chunk " + pos);
+                    CompoundTag structures = tag.getCompound("structures");
+                    CompoundTag references = structures.getCompound("References");
+                    Set<String> ids = new HashSet<>(imported.getOrDefault(chunk, Map.of()).keySet());
+                    ids.addAll(removed.getOrDefault(chunk, Map.of()).keySet());
+                    for (String id : ids) {
+                        Set<Long> values = new HashSet<>();
+                        for (long value : references.getLongArray(id)) values.add(value);
+                        values.removeAll(removed.getOrDefault(chunk, Map.of()).getOrDefault(id, Set.of()));
+                        values.addAll(imported.getOrDefault(chunk, Map.of()).getOrDefault(id, Set.of()));
+                        if (values.isEmpty()) references.remove(id);
+                        else references.putLongArray(id, values.stream().mapToLong(Long::longValue).sorted().toArray());
+                    }
+                    structures.put("References", references);
+                    tag.put("structures", structures);
+                    try (DataOutputStream output = region.getChunkDataOutputStream(pos)) {
+                        NbtIo.write(tag, output);
+                    }
+                    if (!tag.equals(read(region, pos))) throw new IOException("Structure reference read-back failed for " + pos);
+                }
+                region.flush();
             }
         }
     }

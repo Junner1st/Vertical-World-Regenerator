@@ -70,6 +70,73 @@ class OfflineMergerTest {
         assertEquals(50.0, readEntity(originalEntities).getList("Entities", 10).getCompound(0).getList("Pos", 6).getDouble(1));
     }
 
+    @Test
+    void updatesAndRestoresReferencesInUnselectedExistingChunks() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        ChunkPos neighbor = new ChunkPos(1, 0);
+        write(original, "minecraft:stone");
+        writeAt(original, neighbor, chunkAt(neighbor, "minecraft:stone"));
+        write(generated, "minecraft:air");
+        CompoundTag generatedStart = read(generated);
+        CompoundTag structures = new CompoundTag();
+        CompoundTag starts = new CompoundTag();
+        CompoundTag start = new CompoundTag();
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{8, 300, 0, 20, 320, 15});
+        ListTag children = new ListTag();
+        children.add(piece);
+        start.put("Children", children);
+        starts.put("test:sky_structure", start);
+        structures.put("starts", starts);
+        generatedStart.put("structures", structures);
+        writeAt(generated, pos, generatedStart);
+
+        Path backup = temp.resolve("backup");
+        assertEquals(1, OfflineMerger.merge(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 527));
+        assertArrayEquals(new long[]{pos.toLong()}, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:sky_structure"));
+        assertEquals(1, ChunkIntegrityVerifier.verifyMerged(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 527, MergeOptions.DEFAULT));
+        OfflineMerger.restore(original, backup);
+        assertEquals(0, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:sky_structure").length);
+    }
+
+    @Test
+    void backsUpReferenceChangesAcrossRegionBoundaries() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        ChunkPos startPos = new ChunkPos(31, 0);
+        ChunkPos neighbor = new ChunkPos(32, 0);
+        writeAt(original, startPos, chunkAt(startPos, "minecraft:stone"));
+        writeAt(original, neighbor, chunkAt(neighbor, "minecraft:stone"));
+        CompoundTag source = chunkAt(startPos, "minecraft:air");
+        CompoundTag structures = new CompoundTag();
+        CompoundTag starts = new CompoundTag();
+        CompoundTag start = new CompoundTag();
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{504, 300, 0, 516, 320, 15});
+        ListTag children = new ListTag();
+        children.add(piece);
+        start.put("Children", children);
+        starts.put("test:cross_region", start);
+        structures.put("starts", starts);
+        source.put("structures", structures);
+        writeAt(generated, startPos, source);
+
+        Path backup = temp.resolve("backup");
+        assertEquals(1, OfflineMerger.merge(original, generated, backup,
+                Set.of(new ChunkSelection(31, 0)), 272, 527));
+        assertTrue(Files.isRegularFile(backup.resolve("r.1.0.mca")));
+        assertArrayEquals(new long[]{startPos.toLong()}, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:cross_region"));
+        OfflineMerger.restore(original, backup);
+        assertEquals(0, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:cross_region").length);
+    }
+
     private void writeEntity(Path directory, double y) throws IOException {
         CompoundTag root = new CompoundTag();
         ListTag entities = new ListTag();
@@ -95,9 +162,13 @@ class OfflineMergerTest {
     }
 
     private void write(Path directory, String block) throws IOException {
+        writeAt(directory, pos, chunkAt(pos, block));
+    }
+
+    private CompoundTag chunkAt(ChunkPos position, String block) {
         CompoundTag chunk = new CompoundTag();
-        chunk.putInt("xPos", 0);
-        chunk.putInt("zPos", 0);
+        chunk.putInt("xPos", position.x);
+        chunk.putInt("zPos", position.z);
         chunk.putString("Status", "minecraft:full");
         CompoundTag section = new CompoundTag();
         section.putByte("Y", (byte) 17);
@@ -111,17 +182,29 @@ class OfflineMergerTest {
         ListTag sections = new ListTag();
         sections.add(section);
         chunk.put("sections", sections);
-        try (RegionFile region = new RegionFile(info, directory.resolve("r.0.0.mca"), directory, false);
-             DataOutputStream output = region.getChunkDataOutputStream(pos)) {
+        return chunk;
+    }
+
+    private void writeAt(Path directory, ChunkPos position, CompoundTag chunk) throws IOException {
+        try (RegionFile region = new RegionFile(info, directory.resolve(regionName(position)), directory, false);
+             DataOutputStream output = region.getChunkDataOutputStream(position)) {
             NbtIo.write(chunk, output);
         }
     }
 
     private CompoundTag read(Path directory) throws IOException {
-        try (RegionFile region = new RegionFile(info, directory.resolve("r.0.0.mca"), directory, false);
-             DataInputStream input = region.getChunkDataInputStream(pos)) {
+        return readAt(directory, pos);
+    }
+
+    private CompoundTag readAt(Path directory, ChunkPos position) throws IOException {
+        try (RegionFile region = new RegionFile(info, directory.resolve(regionName(position)), directory, false);
+             DataInputStream input = region.getChunkDataInputStream(position)) {
             assertNotNull(input);
             return NbtIo.read(input, NbtAccounter.create(64 * 1024 * 1024));
         }
+    }
+
+    private static String regionName(ChunkPos position) {
+        return "r." + Math.floorDiv(position.x, 32) + "." + Math.floorDiv(position.z, 32) + ".mca";
     }
 }
