@@ -1,0 +1,215 @@
+package org.junner.vwr.merge;
+
+import org.junner.vwr.plan.ChunkSelection;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.storage.RegionFile;
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class OfflineMergerTest {
+    @TempDir Path temp;
+    private final RegionStorageInfo info = new RegionStorageInfo("test", Level.OVERWORLD, "chunk");
+    private final ChunkPos pos = new ChunkPos(0, 0);
+
+    @Test
+    void mergesAndRestoresRegionWithBackup() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        Path poi = Files.createDirectory(temp.resolve("poi"));
+        Files.writeString(poi.resolve("r.0.0.mca"), "original poi");
+        write(original, "minecraft:stone");
+        write(generated, "minecraft:air");
+        Path backup = temp.resolve("backup");
+        assertEquals(1, OfflineMerger.merge(original, generated, backup, Set.of(new ChunkSelection(0, 0)), 272, 287));
+        assertEquals(1, ChunkIntegrityVerifier.verifyMerged(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 287, MergeOptions.DEFAULT));
+        assertThrows(IOException.class, () -> ChunkIntegrityVerifier.verifyRelit(original, backup, Set.of(new ChunkSelection(0, 0))));
+        assertEquals("minecraft:air", read(original).getList("sections", 10).getCompound(0)
+                .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+        Files.writeString(original.resolve("c.0.0.mcc"), "new external chunk data");
+        Files.writeString(poi.resolve("r.0.0.mca"), "changed poi");
+        OfflineMerger.restore(original, backup);
+        assertFalse(Files.exists(original.resolve("c.0.0.mcc")));
+        assertFalse(Files.exists(original.resolve("affected-chunks.csv")));
+        assertEquals("original poi", Files.readString(poi.resolve("r.0.0.mca")));
+        assertEquals("minecraft:stone", read(original).getList("sections", 10).getCompound(0)
+                .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+    }
+
+    @Test
+    void importsGeneratedEntitiesAndRestoresTheirRegion() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        write(original, "minecraft:stone");
+        Path originalEntities = Files.createDirectory(temp.resolve("entities"));
+        // The generated entity directory is a sibling of the generated terrain region.
+        Path generatedRoot = Files.createDirectory(temp.resolve("shadow"));
+        Path generatedTerrain = Files.createDirectory(generatedRoot.resolve("region"));
+        Path shadowEntities = Files.createDirectory(generatedRoot.resolve("entities"));
+        write(generatedTerrain, "minecraft:air");
+        writeEntity(originalEntities, 50.0);
+        writeEntity(shadowEntities, 300.0);
+        Path backup = temp.resolve("entity-backup");
+        OfflineMerger.merge(original, generatedTerrain, backup, Set.of(new ChunkSelection(0, 0)), 272, 319,
+                new MergeOptions(true, true, true, true, true, true));
+        assertEquals(2, readEntity(originalEntities).getList("Entities", 10).size());
+        Files.writeString(originalEntities.resolve("c.0.0.mcc"), "new external entity data");
+        OfflineMerger.restore(original, backup);
+        assertFalse(Files.exists(originalEntities.resolve("c.0.0.mcc")));
+        assertEquals(1, readEntity(originalEntities).getList("Entities", 10).size());
+        assertEquals(50.0, readEntity(originalEntities).getList("Entities", 10).getCompound(0).getList("Pos", 6).getDouble(1));
+    }
+
+    @Test
+    void updatesAndRestoresReferencesInUnselectedExistingChunks() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        ChunkPos neighbor = new ChunkPos(1, 0);
+        write(original, "minecraft:stone");
+        writeAt(original, neighbor, chunkAt(neighbor, "minecraft:stone"));
+        write(generated, "minecraft:air");
+        CompoundTag generatedStart = read(generated);
+        CompoundTag structures = new CompoundTag();
+        CompoundTag starts = new CompoundTag();
+        CompoundTag start = new CompoundTag();
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{8, 300, 0, 20, 320, 15});
+        ListTag children = new ListTag();
+        children.add(piece);
+        start.put("Children", children);
+        starts.put("test:sky_structure", start);
+        structures.put("starts", starts);
+        generatedStart.put("structures", structures);
+        writeAt(generated, pos, generatedStart);
+
+        Path backup = temp.resolve("backup");
+        assertEquals(1, OfflineMerger.merge(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 527));
+        assertArrayEquals(new long[]{pos.toLong()}, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:sky_structure"));
+        assertEquals(1, ChunkIntegrityVerifier.verifyMerged(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 527, MergeOptions.DEFAULT));
+        OfflineMerger.restore(original, backup);
+        assertEquals(0, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:sky_structure").length);
+    }
+
+    @Test
+    void backsUpReferenceChangesAcrossRegionBoundaries() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        ChunkPos startPos = new ChunkPos(31, 0);
+        ChunkPos neighbor = new ChunkPos(32, 0);
+        writeAt(original, startPos, chunkAt(startPos, "minecraft:stone"));
+        writeAt(original, neighbor, chunkAt(neighbor, "minecraft:stone"));
+        CompoundTag source = chunkAt(startPos, "minecraft:air");
+        CompoundTag structures = new CompoundTag();
+        CompoundTag starts = new CompoundTag();
+        CompoundTag start = new CompoundTag();
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{504, 300, 0, 516, 320, 15});
+        ListTag children = new ListTag();
+        children.add(piece);
+        start.put("Children", children);
+        starts.put("test:cross_region", start);
+        structures.put("starts", starts);
+        source.put("structures", structures);
+        writeAt(generated, startPos, source);
+
+        Path backup = temp.resolve("backup");
+        assertEquals(1, OfflineMerger.merge(original, generated, backup,
+                Set.of(new ChunkSelection(31, 0)), 272, 527));
+        assertTrue(Files.isRegularFile(backup.resolve("r.1.0.mca")));
+        assertArrayEquals(new long[]{startPos.toLong()}, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:cross_region"));
+        OfflineMerger.restore(original, backup);
+        assertEquals(0, readAt(original, neighbor).getCompound("structures")
+                .getCompound("References").getLongArray("test:cross_region").length);
+    }
+
+    private void writeEntity(Path directory, double y) throws IOException {
+        CompoundTag root = new CompoundTag();
+        ListTag entities = new ListTag();
+        CompoundTag entity = new CompoundTag();
+        ListTag position = new ListTag();
+        position.add(DoubleTag.valueOf(0.0));
+        position.add(DoubleTag.valueOf(y));
+        position.add(DoubleTag.valueOf(0.0));
+        entity.put("Pos", position);
+        entities.add(entity);
+        root.put("Entities", entities);
+        try (RegionFile region = new RegionFile(info, directory.resolve("r.0.0.mca"), directory, false);
+             DataOutputStream output = region.getChunkDataOutputStream(pos)) {
+            NbtIo.write(root, output);
+        }
+    }
+
+    private CompoundTag readEntity(Path directory) throws IOException {
+        try (RegionFile region = new RegionFile(info, directory.resolve("r.0.0.mca"), directory, false);
+             DataInputStream input = region.getChunkDataInputStream(pos)) {
+            return NbtIo.read(input, NbtAccounter.create(64 * 1024 * 1024));
+        }
+    }
+
+    private void write(Path directory, String block) throws IOException {
+        writeAt(directory, pos, chunkAt(pos, block));
+    }
+
+    private CompoundTag chunkAt(ChunkPos position, String block) {
+        CompoundTag chunk = new CompoundTag();
+        chunk.putInt("xPos", position.x);
+        chunk.putInt("zPos", position.z);
+        chunk.putString("Status", "minecraft:full");
+        CompoundTag section = new CompoundTag();
+        section.putByte("Y", (byte) 17);
+        CompoundTag states = new CompoundTag();
+        ListTag palette = new ListTag();
+        CompoundTag state = new CompoundTag();
+        state.putString("Name", block);
+        palette.add(state);
+        states.put("palette", palette);
+        section.put("block_states", states);
+        ListTag sections = new ListTag();
+        sections.add(section);
+        chunk.put("sections", sections);
+        return chunk;
+    }
+
+    private void writeAt(Path directory, ChunkPos position, CompoundTag chunk) throws IOException {
+        try (RegionFile region = new RegionFile(info, directory.resolve(regionName(position)), directory, false);
+             DataOutputStream output = region.getChunkDataOutputStream(position)) {
+            NbtIo.write(chunk, output);
+        }
+    }
+
+    private CompoundTag read(Path directory) throws IOException {
+        return readAt(directory, pos);
+    }
+
+    private CompoundTag readAt(Path directory, ChunkPos position) throws IOException {
+        try (RegionFile region = new RegionFile(info, directory.resolve(regionName(position)), directory, false);
+             DataInputStream input = region.getChunkDataInputStream(position)) {
+            assertNotNull(input);
+            return NbtIo.read(input, NbtAccounter.create(64 * 1024 * 1024));
+        }
+    }
+
+    private static String regionName(ChunkPos position) {
+        return "r." + Math.floorDiv(position.x, 32) + "." + Math.floorDiv(position.z, 32) + ".mca";
+    }
+}
