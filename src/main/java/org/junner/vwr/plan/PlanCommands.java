@@ -21,12 +21,35 @@ import org.junner.vwr.merge.ChunkIntegrityVerifier;
 import org.junner.vwr.merge.MergeOptions;
 import java.util.ArrayList;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 
 import java.io.IOException;
 import java.util.function.Consumer;
 
 @EventBusSubscriber(modid = VerticalWorldRegenerator.MOD_ID)
 public final class PlanCommands {
+    private static PreviewScan previewScan;
+
+    private static final class PreviewScan {
+        final FileTime planModified;
+        final String dimension;
+        final int minY;
+        final int maxY;
+        volatile int scanned;
+        volatile int total = -1;
+        volatile int selected;
+        volatile String error;
+        volatile boolean done;
+
+        PreviewScan(FileTime planModified, RegenerationPlan plan) {
+            this.planModified = planModified;
+            this.dimension = plan.dimension;
+            this.minY = plan.regeneration.minY;
+            this.maxY = plan.regeneration.maxY;
+        }
+    }
+
     private PlanCommands() {}
 
     @SubscribeEvent
@@ -63,10 +86,14 @@ public final class PlanCommands {
 
     private static int update(CommandSourceStack source, Consumer<RegenerationPlan> change) {
         try {
+            if (previewScan != null && !previewScan.done) {
+                throw new IOException("Preview scan is running; wait for it to finish before changing the plan");
+            }
             RegenerationPlan plan = RegenerationPlan.load(source.getServer());
             change.accept(plan);
             plan.validate();
             plan.save(source.getServer());
+            previewScan = null;
             source.sendSuccess(() -> Component.literal("VWR plan saved."), false);
             return 1;
         } catch (IOException | IllegalArgumentException error) {
@@ -77,6 +104,9 @@ public final class PlanCommands {
 
     private static int start(CommandSourceStack source) {
         try {
+            if (previewScan != null && !previewScan.done) {
+                throw new IOException("Preview scan is running; wait for it to finish before starting");
+            }
             MinecraftServer server = source.getServer();
             if (!server.isDedicatedServer()) throw new IOException("VWR requires a dedicated server");
             if (server.getPlayerList().getPlayerCount() != 0) throw new IOException("All players must disconnect before starting");
@@ -201,17 +231,59 @@ public final class PlanCommands {
     private static int preview(CommandSourceStack source) {
         try {
             MinecraftServer server = source.getServer();
+            if (previewScan != null && !previewScan.done) {
+                return showPreview(source, previewScan);
+            }
             RegenerationPlan plan = RegenerationPlan.load(server);
             ResourceLocation dimension = ResourceLocation.parse(plan.dimension);
             var level = selectedLevel(server, plan);
             validateHeight(plan, level.getMinBuildHeight(), level.getMaxBuildHeight());
-            int count = plan.selectedChunks(server).size();
-            source.sendSuccess(() -> Component.literal("VWR preview: " + count + " chunks in " + dimension
-                    + ", Y " + plan.regeneration.minY + " through " + plan.regeneration.maxY + " (inclusive)."), false);
-            return count;
+            Path root = RegenerationPlan.root(server);
+            Path file = root.resolve("vwr-plan.json");
+            FileTime modified = Files.exists(file) ? Files.getLastModifiedTime(file) : null;
+            if (previewScan != null && java.util.Objects.equals(previewScan.planModified, modified)) {
+                return showPreview(source, previewScan);
+            }
+            PreviewScan scan = new PreviewScan(modified, plan);
+            previewScan = scan;
+            Thread worker = new Thread(() -> {
+                try {
+                    var selected = plan.selectedChunks(root, count -> scan.total = count,
+                            count -> scan.scanned = count);
+                    scan.selected = selected.size();
+                } catch (IOException | RuntimeException error) {
+                    scan.error = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+                } finally {
+                    scan.done = true;
+                }
+            }, "VWR preview scanner");
+            worker.setDaemon(true);
+            worker.start();
+            source.sendSuccess(() -> Component.literal("VWR preview scan started for " + dimension
+                    + ". Run /vwr preview again to check progress."), false);
+            return 1;
         } catch (IOException | IllegalArgumentException error) {
             source.sendFailure(Component.literal("VWR: " + error.getMessage()));
             return 0;
+        }
+    }
+
+    private static int showPreview(CommandSourceStack source, PreviewScan scan) {
+        if (!scan.done) {
+            String progress = scan.total < 0 ? "reading region headers"
+                    : "checking full chunks: " + scan.scanned + "/" + scan.total
+                    + " (" + (scan.total == 0 ? 100 : 100L * scan.scanned / scan.total) + "%)";
+            source.sendSuccess(() -> Component.literal("VWR preview scanning " + scan.dimension + ": "
+                    + progress + ". Run /vwr preview again to check progress."), false);
+            return 1;
+        } else if (scan.error != null) {
+            source.sendFailure(Component.literal("VWR preview failed: " + scan.error));
+            previewScan = null;
+            return 0;
+        } else {
+            source.sendSuccess(() -> Component.literal("VWR preview: " + scan.selected + " chunks in "
+                    + scan.dimension + ", Y " + scan.minY + " through " + scan.maxY + " (inclusive)."), false);
+            return 1;
         }
     }
 }

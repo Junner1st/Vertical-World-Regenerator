@@ -12,6 +12,8 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,7 +30,9 @@ class FullChunkScannerTest {
         }
         Set<ChunkSelection> allocated = RegionScanner.scan(regionDirectory);
         assertEquals(Set.of(new ChunkSelection(0, 0), new ChunkSelection(1, 0)), allocated);
-        assertEquals(Set.of(new ChunkSelection(0, 0)), FullChunkScanner.scan(regionDirectory, allocated));
+        List<Integer> progress = new ArrayList<>();
+        assertEquals(Set.of(new ChunkSelection(0, 0)), FullChunkScanner.scan(regionDirectory, allocated, progress::add));
+        assertEquals(List.of(1, 2), progress);
     }
 
     private void write(RegionFile region, int x, String status) throws IOException {

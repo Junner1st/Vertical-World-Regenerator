@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.IntConsumer;
 
 public final class RegenerationPlan {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -105,8 +106,11 @@ public final class RegenerationPlan {
     }
 
     public Path dimensionPath(MinecraftServer server) {
+        return dimensionPath(root(server));
+    }
+
+    private Path dimensionPath(Path root) {
         ResourceLocation id = ResourceLocation.parse(dimension);
-        Path root = root(server);
         if (id.equals(Level.OVERWORLD.location())) return root;
         if (id.equals(Level.NETHER.location())) return root.resolve("DIM-1");
         if (id.equals(Level.END.location())) return root.resolve("DIM1");
@@ -114,9 +118,14 @@ public final class RegenerationPlan {
     }
 
     public Set<ChunkSelection> selectedChunks(MinecraftServer server) throws IOException {
-        Path root = root(server);
-        Path region = dimensionPath(server).resolve("region");
-        Set<ChunkSelection> existing = FullChunkScanner.scan(region, RegionScanner.scan(region));
+        return selectedChunks(root(server), ignored -> {}, ignored -> {});
+    }
+
+    public Set<ChunkSelection> selectedChunks(Path root, IntConsumer total, IntConsumer progress) throws IOException {
+        Path region = dimensionPath(root).resolve("region");
+        Set<ChunkSelection> allocated = RegionScanner.scan(region);
+        total.accept(allocated.size());
+        Set<ChunkSelection> existing = FullChunkScanner.scan(region, allocated, progress);
         if (selection.equals("existing")) return existing;
         Path file = root.resolve(csv).normalize();
         if (!file.startsWith(root) || !Files.isRegularFile(file)) throw new IOException("CSV must be a file inside the world directory");
