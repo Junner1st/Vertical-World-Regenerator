@@ -4,7 +4,7 @@ Vertical World Regenerator (VWR) migrates a selected height range of existing Mi
 
 ## Requirements
 
-- Java 21 and NeoForge 21.1.268 or newer on Minecraft 1.21.1.
+- Java 21 and NeoForge 21.1.248 or newer on Minecraft 1.21.1.
 - A dedicated server. The original launch command must be reusable by a child Java process on the same machine.
 - Enough free space for a temporary world and backups of affected region, entity, and POI files.
 - A test copy of the world for the first run with each world generation mod combination.
