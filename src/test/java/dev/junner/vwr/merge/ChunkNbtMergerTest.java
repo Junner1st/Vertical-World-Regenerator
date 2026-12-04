@@ -22,6 +22,7 @@ class ChunkNbtMergerTest {
         palette.add(state);
         states.put("palette", palette);
         section.put("block_states", states);
+        section.putByteArray("SkyLight", new byte[2048]);
         CompoundTag biomes = new CompoundTag();
         ListTag biomePalette = new ListTag();
         biomePalette.add(StringTag.valueOf("minecraft:plains"));
@@ -51,6 +52,7 @@ class ChunkNbtMergerTest {
         assertEquals("retain", merged.getString("custom_data"));
         assertFalse(merged.contains("Heightmaps"));
         assertFalse(merged.contains("isLightOn"));
+        assertFalse(merged.getList("sections", 10).getCompound(0).contains("SkyLight"));
     }
 
     @Test

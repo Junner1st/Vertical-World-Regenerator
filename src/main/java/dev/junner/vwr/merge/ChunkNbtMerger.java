@@ -47,6 +47,13 @@ public final class ChunkNbtMerger {
         }
         ListTag output = new ListTag();
         sections.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> output.add(entry.getValue()));
+        // ChunkSerializer queues section light arrays even when isLightOn is absent.
+        // Remove every stale array so the server can initialize lighting from merged blocks.
+        for (Tag tag : output) {
+            CompoundTag section = (CompoundTag) tag;
+            section.remove("BlockLight");
+            section.remove("SkyLight");
+        }
         result.put("sections", output);
         mergeYList(result, generated, "block_entities", minY, maxY);
         mergeYList(result, generated, "block_ticks", minY, maxY);
