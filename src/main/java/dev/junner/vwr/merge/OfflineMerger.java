@@ -16,6 +16,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -29,7 +32,13 @@ public final class OfflineMerger {
         Files.createDirectories(backup);
         Set<String> regions = new TreeSet<>();
         for (ChunkSelection chunk : selected) regions.add(regionName(chunk));
+        Path originalPoi = originalRegion.getParent().resolve("poi");
+        Path poiBackup = Files.createDirectory(backup.resolve("poi"));
         for (String name : regions) {
+            Path poiFile = originalPoi.resolve(name);
+            if (Files.isRegularFile(poiFile)) {
+                Files.copy(poiFile, poiBackup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
+            }
             Path original = originalRegion.resolve(name);
             Path generated = generatedRegion.resolve(name);
             if (!Files.isRegularFile(original) || !Files.isRegularFile(generated)) {
@@ -46,6 +55,8 @@ public final class OfflineMerger {
         int completed = 0;
         RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
         try {
+            Map<String, Set<Long>> imported = collectStarts(generatedRegion, selected, minY, maxY, info);
+            Map<String, Set<Long>> removed = collectStarts(originalRegion, selected, minY, maxY, info);
             for (String name : regions) {
                 try (RegionFile original = new RegionFile(info, originalRegion.resolve(name), originalRegion, true);
                      RegionFile generated = new RegionFile(info, generatedRegion.resolve(name), generatedRegion, false)) {
@@ -55,7 +66,7 @@ public final class OfflineMerger {
                         CompoundTag oldTag = read(original, pos);
                         CompoundTag newTag = read(generated, pos);
                         if (oldTag == null || newTag == null) throw new IOException("Missing selected chunk " + pos);
-                        CompoundTag merged = ChunkNbtMerger.merge(oldTag, newTag, minY, maxY);
+                        CompoundTag merged = ChunkNbtMerger.merge(oldTag, newTag, minY, maxY, imported, removed);
                         try (DataOutputStream output = original.getChunkDataOutputStream(pos)) {
                             NbtIo.write(merged, output);
                         }
@@ -77,8 +88,41 @@ public final class OfflineMerger {
         try (var files = Files.list(backup)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 Files.copy(file, regionDirectory.resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                String name = file.getFileName().toString();
+                if (name.startsWith("r.") && name.endsWith(".mca")) {
+                    Path poiDirectory = regionDirectory.getParent().resolve("poi");
+                    Path backedUpPoi = backup.resolve("poi").resolve(name);
+                    Path currentPoi = poiDirectory.resolve(name);
+                    if (Files.isRegularFile(backedUpPoi)) {
+                        Files.createDirectories(poiDirectory);
+                        Files.copy(backedUpPoi, currentPoi, StandardCopyOption.REPLACE_EXISTING);
+                    } else {
+                        Files.deleteIfExists(currentPoi);
+                    }
+                }
             }
         }
+    }
+
+    private static Map<String, Set<Long>> collectStarts(Path directory, Collection<ChunkSelection> selected,
+                                                          int minY, int maxY, RegionStorageInfo info) throws IOException {
+        Map<String, Set<Long>> starts = new HashMap<>();
+        Set<String> regions = new TreeSet<>();
+        for (ChunkSelection chunk : selected) regions.add(regionName(chunk));
+        for (String name : regions) {
+            try (RegionFile region = new RegionFile(info, directory.resolve(name), directory, false)) {
+                for (ChunkSelection chunk : selected) {
+                    if (!regionName(chunk).equals(name)) continue;
+                    ChunkPos pos = new ChunkPos(chunk.x(), chunk.z());
+                    CompoundTag tag = read(region, pos);
+                    if (tag == null) throw new IOException("Missing selected chunk " + pos);
+                    for (String id : StructureMerge.startsInside(tag, minY, maxY)) {
+                        starts.computeIfAbsent(id, ignored -> new HashSet<>()).add(pos.toLong());
+                    }
+                }
+            }
+        }
+        return starts;
     }
 
     private static CompoundTag read(RegionFile region, ChunkPos pos) throws IOException {

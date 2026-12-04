@@ -30,13 +30,17 @@ class OfflineMergerTest {
     void mergesAndRestoresRegionWithBackup() throws IOException {
         Path original = Files.createDirectory(temp.resolve("original"));
         Path generated = Files.createDirectory(temp.resolve("generated"));
+        Path poi = Files.createDirectory(temp.resolve("poi"));
+        Files.writeString(poi.resolve("r.0.0.mca"), "original poi");
         write(original, "minecraft:stone");
         write(generated, "minecraft:air");
         Path backup = temp.resolve("backup");
         assertEquals(1, OfflineMerger.merge(original, generated, backup, Set.of(new ChunkSelection(0, 0)), 272, 287));
         assertEquals("minecraft:air", read(original).getList("sections", 10).getCompound(0)
                 .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+        Files.writeString(poi.resolve("r.0.0.mca"), "changed poi");
         OfflineMerger.restore(original, backup);
+        assertEquals("original poi", Files.readString(poi.resolve("r.0.0.mca")));
         assertEquals("minecraft:stone", read(original).getList("sections", 10).getCompound(0)
                 .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
     }

@@ -6,12 +6,18 @@ import net.minecraft.nbt.Tag;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /** Merges generated vertical terrain data while retaining unrelated original chunk tags. */
 public final class ChunkNbtMerger {
     private ChunkNbtMerger() {}
 
     public static CompoundTag merge(CompoundTag original, CompoundTag generated, int minY, int maxY) {
+        return merge(original, generated, minY, maxY, Map.of(), Map.of());
+    }
+
+    public static CompoundTag merge(CompoundTag original, CompoundTag generated, int minY, int maxY,
+                                    Map<String, Set<Long>> importedStarts, Map<String, Set<Long>> removedStarts) {
         if (minY > maxY || original.getInt("xPos") != generated.getInt("xPos")
                 || original.getInt("zPos") != generated.getInt("zPos")) {
             throw new IllegalArgumentException("Chunk coordinates or height range do not match");
@@ -58,6 +64,7 @@ public final class ChunkNbtMerger {
         mergeYList(result, generated, "block_entities", minY, maxY);
         mergeYList(result, generated, "block_ticks", minY, maxY);
         mergeYList(result, generated, "fluid_ticks", minY, maxY);
+        StructureMerge.merge(result, generated, minY, maxY, importedStarts, removedStarts);
         result.remove("Heightmaps");
         result.remove("isLightOn");
         return result;
