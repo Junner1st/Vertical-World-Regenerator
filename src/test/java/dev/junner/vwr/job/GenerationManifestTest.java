@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,5 +31,14 @@ class GenerationManifestTest {
     @Test
     void nearbyChunksSortBeforeDistantChunks() {
         assertTrue(MortonOrder.COMPARATOR.compare(new ChunkSelection(1, -1), new ChunkSelection(100, 100)) < 0);
+    }
+
+    @Test
+    void rejectsMalformedOrIncompleteManifest() throws IOException {
+        Path path = temp.resolve("manifest.json");
+        Files.writeString(path, "{broken");
+        assertThrows(IOException.class, () -> GenerationManifest.read(path));
+        Files.writeString(path, "{\"dimension\":null,\"chunks\":[{\"x\":0,\"z\":0}]}");
+        assertThrows(IOException.class, () -> GenerationManifest.read(path));
     }
 }

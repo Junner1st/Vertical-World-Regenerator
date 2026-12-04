@@ -2,6 +2,7 @@ package dev.junner.vwr.plan;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -65,6 +66,8 @@ public final class RegenerationPlan {
             if (plan == null) throw new IOException("Empty VWR plan");
             plan.validate();
             return plan;
+        } catch (JsonParseException error) {
+            throw new IOException("Invalid VWR plan JSON", error);
         }
     }
 
@@ -77,7 +80,7 @@ public final class RegenerationPlan {
     }
 
     public void validate() {
-        ResourceLocation id = ResourceLocation.tryParse(dimension);
+        ResourceLocation id = dimension == null ? null : ResourceLocation.tryParse(dimension);
         if (id == null || regeneration == null || performance == null || safety == null
                 || regeneration.minY > regeneration.maxY
                 || (!"existing".equals(selection) && !"csv".equals(selection))

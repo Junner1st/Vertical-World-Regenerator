@@ -28,6 +28,9 @@ public final class ServerJobEvents {
         Path path = RegenerationPlan.root(server).resolve("vwr-job.json");
         if (java.nio.file.Files.exists(path)) {
             GenerationManifest previous = GenerationManifest.read(path);
+            if (previous.state.equals("failed") && !previous.backup.isBlank()) {
+                throw new IOException("Failed job has a backup; run rollback before starting again");
+            }
             if (!previous.state.equals("verified") && !previous.state.equals("failed") && !previous.state.equals("rolled_back")) {
                 throw new IOException("Previous VWR job is still active: " + previous.state);
             }

@@ -30,4 +30,10 @@ class RegenerationPlanTest {
         RegenerationPlan plan = gson.fromJson("{\"selection\":null}", RegenerationPlan.class);
         assertThrows(IllegalArgumentException.class, plan::validate);
     }
+
+    @Test
+    void rejectsMissingDimensionAsInvalidConfiguration() {
+        RegenerationPlan plan = gson.fromJson("{\"dimension\":null}", RegenerationPlan.class);
+        assertThrows(IllegalArgumentException.class, plan::validate);
+    }
 }

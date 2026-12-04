@@ -2,6 +2,7 @@ package dev.junner.vwr.job;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import dev.junner.vwr.plan.ChunkSelection;
 import net.minecraft.resources.ResourceLocation;
 
@@ -40,13 +41,17 @@ public final class GenerationManifest {
     public static GenerationManifest read(Path path) throws IOException {
         try (Reader reader = Files.newBufferedReader(path)) {
             GenerationManifest manifest = GSON.fromJson(reader, GenerationManifest.class);
-            if (manifest == null || ResourceLocation.tryParse(manifest.dimension) == null || manifest.chunks == null
+            if (manifest == null || manifest.dimension == null || ResourceLocation.tryParse(manifest.dimension) == null
+                    || manifest.state == null || manifest.backup == null || manifest.shadow == null || manifest.error == null
+                    || manifest.chunks == null
                     || manifest.chunks.isEmpty() || manifest.completed < 0 || manifest.completed > manifest.chunks.size() || manifest.minY > manifest.maxY || manifest.relit < 0 || manifest.relit > manifest.chunks.size()
                     || manifest.maxInflightChunks < 1 || manifest.maxInflightChunks > 64
                     || manifest.checkpointSeconds < 1 || manifest.checkpointSeconds > 3600) {
                 throw new IOException("Invalid VWR generation manifest");
             }
             return manifest;
+        } catch (JsonParseException error) {
+            throw new IOException("Invalid VWR generation manifest JSON", error);
         }
     }
 
