@@ -27,6 +27,18 @@ class ChunkIntegrityVerifierTest {
                 273, 287, MergeOptions.DEFAULT, new ChunkPos(0, 0)));
     }
 
+    @Test
+    void detectsAttachmentsLostAfterReload() throws IOException {
+        CompoundTag original = chunk("minecraft:stone");
+        CompoundTag attachments = new CompoundTag();
+        attachments.putString("example:world_data", "saved");
+        original.put("neoforge:attachments", attachments);
+        CompoundTag current = original.copy();
+        ChunkIntegrityVerifier.verifyAttachmentKeys(original, current, new ChunkPos(0, 0));
+        current.remove("neoforge:attachments");
+        assertThrows(IOException.class, () -> ChunkIntegrityVerifier.verifyAttachmentKeys(original, current, new ChunkPos(0, 0)));
+    }
+
     private static CompoundTag chunk(String block) {
         CompoundTag chunk = new CompoundTag();
         chunk.putInt("xPos", 0);

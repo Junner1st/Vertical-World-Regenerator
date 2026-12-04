@@ -111,7 +111,7 @@ public final class ChunkIntegrityVerifier {
         }
     }
 
-    public static int verifyRelit(Path currentRegion, Collection<ChunkSelection> chunks) throws IOException {
+    public static int verifyRelit(Path currentRegion, Path backup, Collection<ChunkSelection> chunks) throws IOException {
         RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
         Map<String, Set<ChunkSelection>> grouped = new TreeMap<>();
         for (ChunkSelection chunk : chunks) {
@@ -121,19 +121,32 @@ public final class ChunkIntegrityVerifier {
         int verified = 0;
         for (var group : grouped.entrySet()) {
             String name = group.getKey();
-            try (RegionFile current = new RegionFile(info, currentRegion.resolve(name), currentRegion, false)) {
+            try (RegionFile current = new RegionFile(info, currentRegion.resolve(name), currentRegion, false);
+                 RegionFile original = new RegionFile(info, backup.resolve(name), backup, false)) {
                 for (ChunkSelection selected : group.getValue()) {
                     ChunkPos pos = new ChunkPos(selected.x(), selected.z());
                     CompoundTag tag = read(current, pos);
+                    CompoundTag originalTag = read(original, pos);
                     if (tag == null || !"minecraft:full".equals(tag.getString("Status"))
-                            || !tag.getBoolean("isLightOn") || tag.getCompound("Heightmaps").isEmpty()) {
+                            || originalTag == null || !tag.getBoolean("isLightOn") || tag.getCompound("Heightmaps").isEmpty()) {
                         throw new IOException("Chunk, heightmaps, or lighting are missing in " + pos);
                     }
+                    verifyAttachmentKeys(originalTag, tag, pos);
                     verified++;
                 }
             }
         }
         return verified;
+    }
+
+    static void verifyAttachmentKeys(CompoundTag original, CompoundTag current, ChunkPos pos) throws IOException {
+        Tag saved = original.get("neoforge:attachments");
+        if (saved == null) return;
+        Tag loaded = current.get("neoforge:attachments");
+        if (!(saved instanceof CompoundTag savedCompound) || !(loaded instanceof CompoundTag loadedCompound)
+                || !loadedCompound.getAllKeys().containsAll(savedCompound.getAllKeys())) {
+            throw new IOException("Mod attachments were lost after reload in " + pos);
+        }
     }
 
     private static boolean isAir(Tag tag) {

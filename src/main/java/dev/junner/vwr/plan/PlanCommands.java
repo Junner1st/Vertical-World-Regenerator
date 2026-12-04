@@ -129,7 +129,7 @@ public final class PlanCommands {
             plan.dimension = job.dimension;
             var currentRegion = plan.dimensionPath(server).resolve("region");
             server.saveAllChunks(true, true, false);
-            int verified = ChunkIntegrityVerifier.verifyRelit(currentRegion, job.chunks);
+            int verified = ChunkIntegrityVerifier.verifyRelit(currentRegion, backup, job.chunks);
             source.sendSuccess(() -> Component.literal("VWR verified " + verified
                     + " relit chunks. Offline comparison: " + (job.offlineVerified ? "passed" : "not recorded") + "."), false);
             return 1;

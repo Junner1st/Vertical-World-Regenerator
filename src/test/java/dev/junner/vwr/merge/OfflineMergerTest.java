@@ -39,7 +39,7 @@ class OfflineMergerTest {
         assertEquals(1, OfflineMerger.merge(original, generated, backup, Set.of(new ChunkSelection(0, 0)), 272, 287));
         assertEquals(1, ChunkIntegrityVerifier.verifyMerged(original, generated, backup,
                 Set.of(new ChunkSelection(0, 0)), 272, 287, MergeOptions.DEFAULT));
-        assertThrows(IOException.class, () -> ChunkIntegrityVerifier.verifyRelit(original, Set.of(new ChunkSelection(0, 0))));
+        assertThrows(IOException.class, () -> ChunkIntegrityVerifier.verifyRelit(original, backup, Set.of(new ChunkSelection(0, 0))));
         assertEquals("minecraft:air", read(original).getList("sections", 10).getCompound(0)
                 .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
         Files.writeString(original.resolve("c.0.0.mcc"), "new external chunk data");
