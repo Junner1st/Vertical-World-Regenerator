@@ -194,6 +194,6 @@ idea {
 
 tasks.named('test', Test) {
     workingDir = layout.buildDirectory.dir('test-run').get().asFile
-    workingDir.mkdirs()
+    doFirst { workingDir.mkdirs() }
     useJUnitPlatform()
 }

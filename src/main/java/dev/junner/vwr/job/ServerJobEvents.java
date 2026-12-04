@@ -2,6 +2,8 @@ package dev.junner.vwr.job;
 
 import dev.junner.vwr.VerticalWorldRegenerator;
 import dev.junner.vwr.merge.OfflineMerger;
+import dev.junner.vwr.merge.MergeOptions;
+import dev.junner.vwr.merge.ChunkIntegrityVerifier;
 import dev.junner.vwr.plan.RegenerationPlan;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -99,9 +101,20 @@ public final class ServerJobEvents {
             Path originalRegion = plan.dimensionPath(event.getServer()).resolve("region");
             Path shadowDimension = originalRegion.startsWith(original) ? shadow.resolve(original.relativize(originalRegion)) : null;
             if (shadowDimension == null) throw new IOException("Dimension path escapes the original world");
+            MergeOptions options = new MergeOptions(manifest.overwriteAir, manifest.mergeBiomes, manifest.mergeStructures,
+                    manifest.mergeBlockEntities, manifest.mergeTicks, manifest.mergeEntities);
             int merged = OfflineMerger.merge(originalRegion, shadowDimension, backup,
-                    manifest.chunks, manifest.minY, manifest.maxY);
+                    manifest.chunks, manifest.minY, manifest.maxY, options);
             if (merged != manifest.chunks.size()) throw new IOException("Incomplete region merge");
+            try {
+                int verified = ChunkIntegrityVerifier.verifyMerged(originalRegion, shadowDimension,
+                        backup, manifest.chunks, manifest.minY, manifest.maxY, options);
+                if (verified != merged) throw new IOException("Incomplete offline chunk verification");
+            } catch (IOException | RuntimeException failure) {
+                OfflineMerger.restore(originalRegion, backup);
+                throw failure;
+            }
+            manifest.offlineVerified = true;
             manifest.state = "merged";
             manifest.write(path);
         } catch (InterruptedException error) {

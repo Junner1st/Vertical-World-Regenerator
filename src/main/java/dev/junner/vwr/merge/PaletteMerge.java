@@ -11,7 +11,8 @@ import java.util.List;
 final class PaletteMerge {
     private PaletteMerge() {}
 
-    static CompoundTag merge(CompoundTag original, CompoundTag generated, int firstY, int lastY, boolean biome) {
+    static CompoundTag merge(CompoundTag original, CompoundTag generated, int firstY, int lastY,
+                             boolean biome, boolean overwriteAir) {
         int size = biome ? 64 : 4096;
         int width = biome ? 4 : 16;
         int minimumBits = biome ? 1 : 4;
@@ -19,10 +20,15 @@ final class PaletteMerge {
         int[] values = new int[size];
         for (int i = 0; i < size; i++) {
             int y = i / (width * width);
-            CompoundTag owner = y >= firstY && y <= lastY ? generated : original;
+            boolean inside = y >= firstY && y <= lastY;
+            CompoundTag owner = inside ? generated : original;
             ListTag ownerPalette = owner.getList("palette", biome ? Tag.TAG_STRING : Tag.TAG_COMPOUND);
             int index = read(owner, i, minimumBits, ownerPalette.size());
             Tag value = ownerPalette.get(index);
+            if (inside && !biome && !overwriteAir && isAir((CompoundTag) value)) {
+                ownerPalette = original.getList("palette", Tag.TAG_COMPOUND);
+                value = ownerPalette.get(read(original, i, minimumBits, ownerPalette.size()));
+            }
             int destination = palette.indexOf(value);
             if (destination < 0) {
                 destination = palette.size();
@@ -42,6 +48,11 @@ final class PaletteMerge {
             result.putLongArray("data", data);
         }
         return result;
+    }
+
+    private static boolean isAir(CompoundTag state) {
+        String name = state.getString("Name");
+        return name.equals("minecraft:air") || name.equals("minecraft:cave_air") || name.equals("minecraft:void_air");
     }
 
     private static int read(CompoundTag states, int index, int minimumBits, int paletteSize) {

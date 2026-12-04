@@ -54,13 +54,14 @@ public final class ShadowGenerationEvents {
         }
         try {
             int batch = 0;
-            while (manifest.completed < manifest.chunks.size() && batch < 4 && (batch == 0 || event.hasTime())) {
+            while (manifest.completed < manifest.chunks.size() && batch < manifest.maxInflightChunks
+                    && (batch == 0 || !manifest.adaptiveConcurrency || event.hasTime())) {
                 var position = manifest.chunks.get(manifest.completed);
                 level.getChunk(position.x(), position.z());
                 manifest.completed++;
                 batch++;
             }
-            if (System.nanoTime() - lastCheckpoint > 30_000_000_000L || manifest.completed == manifest.chunks.size()) {
+            if (System.nanoTime() - lastCheckpoint > manifest.checkpointSeconds * 1_000_000_000L || manifest.completed == manifest.chunks.size()) {
                 manifest.write(manifestPath);
                 lastCheckpoint = System.nanoTime();
             }

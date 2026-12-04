@@ -28,16 +28,28 @@ public final class OfflineMerger {
 
     public static int merge(Path originalRegion, Path generatedRegion, Path backup, Collection<ChunkSelection> selected,
                             int minY, int maxY) throws IOException {
+        return merge(originalRegion, generatedRegion, backup, selected, minY, maxY, MergeOptions.DEFAULT);
+    }
+
+    public static int merge(Path originalRegion, Path generatedRegion, Path backup, Collection<ChunkSelection> selected,
+                            int minY, int maxY, MergeOptions options) throws IOException {
         if (minY > maxY || Files.exists(backup)) throw new IOException("Invalid height range or backup already exists");
         Files.createDirectories(backup);
         Set<String> regions = new TreeSet<>();
         for (ChunkSelection chunk : selected) regions.add(regionName(chunk));
         Path originalPoi = originalRegion.getParent().resolve("poi");
         Path poiBackup = Files.createDirectory(backup.resolve("poi"));
+        Path originalEntities = originalRegion.getParent().resolve("entities");
+        Path generatedEntities = generatedRegion.getParent().resolve("entities");
+        Path entitiesBackup = options.mergeEntities() ? Files.createDirectory(backup.resolve("entities")) : null;
         for (String name : regions) {
             Path poiFile = originalPoi.resolve(name);
             if (Files.isRegularFile(poiFile)) {
                 Files.copy(poiFile, poiBackup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
+            }
+            if (options.mergeEntities()) {
+                Path entityFile = originalEntities.resolve(name);
+                if (Files.isRegularFile(entityFile)) Files.copy(entityFile, entitiesBackup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
             }
             Path original = originalRegion.resolve(name);
             Path generated = generatedRegion.resolve(name);
@@ -51,12 +63,18 @@ public final class OfflineMerger {
             String name = "c." + chunk.x() + "." + chunk.z() + ".mcc";
             Path original = originalRegion.resolve(name);
             if (Files.isRegularFile(original)) Files.copy(original, backup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
+            if (options.mergeEntities()) {
+                Path entityFile = originalEntities.resolve(name);
+                if (Files.isRegularFile(entityFile)) Files.copy(entityFile, entitiesBackup.resolve(name), StandardCopyOption.COPY_ATTRIBUTES);
+            }
         }
         int completed = 0;
         RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
         try {
-            Map<String, Set<Long>> imported = collectStarts(generatedRegion, selected, minY, maxY, info);
-            Map<String, Set<Long>> removed = collectStarts(originalRegion, selected, minY, maxY, info);
+            Map<String, Set<Long>> imported = options.mergeStructures()
+                    ? collectStarts(generatedRegion, selected, minY, maxY, info) : Map.of();
+            Map<String, Set<Long>> removed = options.mergeStructures()
+                    ? collectStarts(originalRegion, selected, minY, maxY, info) : Map.of();
             for (String name : regions) {
                 try (RegionFile original = new RegionFile(info, originalRegion.resolve(name), originalRegion, true);
                      RegionFile generated = new RegionFile(info, generatedRegion.resolve(name), generatedRegion, false)) {
@@ -66,7 +84,7 @@ public final class OfflineMerger {
                         CompoundTag oldTag = read(original, pos);
                         CompoundTag newTag = read(generated, pos);
                         if (oldTag == null || newTag == null) throw new IOException("Missing selected chunk " + pos);
-                        CompoundTag merged = ChunkNbtMerger.merge(oldTag, newTag, minY, maxY, imported, removed);
+                        CompoundTag merged = ChunkNbtMerger.merge(oldTag, newTag, minY, maxY, imported, removed, options);
                         try (DataOutputStream output = original.getChunkDataOutputStream(pos)) {
                             NbtIo.write(merged, output);
                         }
@@ -75,6 +93,9 @@ public final class OfflineMerger {
                     }
                     original.flush();
                 }
+            }
+            if (options.mergeEntities()) {
+                mergeEntities(originalEntities, generatedEntities, regions, selected, minY, maxY);
             }
             return completed;
         } catch (IOException | RuntimeException failure) {
@@ -99,7 +120,54 @@ public final class OfflineMerger {
                     } else {
                         Files.deleteIfExists(currentPoi);
                     }
+                    Path entityBackup = backup.resolve("entities");
+                    if (Files.isDirectory(entityBackup)) {
+                        Path entityDirectory = regionDirectory.getParent().resolve("entities");
+                        Path backedUpEntities = entityBackup.resolve(name);
+                        Path currentEntities = entityDirectory.resolve(name);
+                        if (Files.isRegularFile(backedUpEntities)) {
+                            Files.createDirectories(entityDirectory);
+                            Files.copy(backedUpEntities, currentEntities, StandardCopyOption.REPLACE_EXISTING);
+                        } else {
+                            Files.deleteIfExists(currentEntities);
+                        }
+                    }
                 }
+            }
+        }
+        Path entityBackup = backup.resolve("entities");
+        if (Files.isDirectory(entityBackup)) {
+            try (var files = Files.list(entityBackup)) {
+                Path entityDirectory = regionDirectory.getParent().resolve("entities");
+                for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".mcc")).toList()) {
+                    Files.createDirectories(entityDirectory);
+                    Files.copy(file, entityDirectory.resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private static void mergeEntities(Path originalDirectory, Path generatedDirectory, Set<String> regions,
+                                      Collection<ChunkSelection> selected, int minY, int maxY) throws IOException {
+        Files.createDirectories(originalDirectory);
+        RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "entities");
+        for (String name : regions) {
+            Path generatedFile = generatedDirectory.resolve(name);
+            if (!Files.isRegularFile(generatedFile)) continue;
+            try (RegionFile original = new RegionFile(info, originalDirectory.resolve(name), originalDirectory, true);
+                 RegionFile generated = new RegionFile(info, generatedFile, generatedDirectory, false)) {
+                for (ChunkSelection selectedChunk : selected) {
+                    if (!regionName(selectedChunk).equals(name)) continue;
+                    ChunkPos pos = new ChunkPos(selectedChunk.x(), selectedChunk.z());
+                    CompoundTag generatedTag = read(generated, pos);
+                    if (generatedTag == null) continue;
+                    CompoundTag result = EntityNbtMerger.merge(read(original, pos), generatedTag, minY, maxY);
+                    try (DataOutputStream output = original.getChunkDataOutputStream(pos)) {
+                        NbtIo.write(result, output);
+                    }
+                    if (!result.equals(read(original, pos))) throw new IOException("Entity read-back verification failed for " + pos);
+                }
+                original.flush();
             }
         }
     }

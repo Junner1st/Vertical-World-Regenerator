@@ -22,6 +22,16 @@ public final class GenerationManifest {
     public int minY;
     public int maxY;
     public int relit;
+    public int maxInflightChunks = 64;
+    public boolean adaptiveConcurrency = true;
+    public int checkpointSeconds = 30;
+    public boolean overwriteAir = true;
+    public boolean mergeBiomes = true;
+    public boolean mergeStructures = true;
+    public boolean mergeBlockEntities = true;
+    public boolean mergeTicks = true;
+    public boolean mergeEntities = false;
+    public boolean offlineVerified = false;
     public String backup = "";
     public String shadow = "";
     public String state = "pending";
@@ -31,7 +41,9 @@ public final class GenerationManifest {
         try (Reader reader = Files.newBufferedReader(path)) {
             GenerationManifest manifest = GSON.fromJson(reader, GenerationManifest.class);
             if (manifest == null || ResourceLocation.tryParse(manifest.dimension) == null || manifest.chunks == null
-                    || manifest.chunks.isEmpty() || manifest.completed < 0 || manifest.completed > manifest.chunks.size() || manifest.minY > manifest.maxY || manifest.relit < 0 || manifest.relit > manifest.chunks.size()) {
+                    || manifest.chunks.isEmpty() || manifest.completed < 0 || manifest.completed > manifest.chunks.size() || manifest.minY > manifest.maxY || manifest.relit < 0 || manifest.relit > manifest.chunks.size()
+                    || manifest.maxInflightChunks < 1 || manifest.maxInflightChunks > 64
+                    || manifest.checkpointSeconds < 1 || manifest.checkpointSeconds > 3600) {
                 throw new IOException("Invalid VWR generation manifest");
             }
             return manifest;

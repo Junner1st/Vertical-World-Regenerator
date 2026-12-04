@@ -2,6 +2,7 @@ package dev.junner.vwr.plan;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.annotations.SerializedName;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.Level;
@@ -20,8 +21,37 @@ public final class RegenerationPlan {
     public String dimension = "minecraft:overworld";
     public String selection = "existing";
     public String csv = "";
-    public int minY = 272;
-    public int maxY = 527;
+    public Regeneration regeneration = new Regeneration();
+    public Performance performance = new Performance();
+    public Safety safety = new Safety();
+
+    public static final class Regeneration {
+        @SerializedName("min_y") public int minY = 272;
+        @SerializedName("max_y") public int maxY = 527;
+        public String strategy = "shadow_world";
+        @SerializedName("overwrite_air") public boolean overwriteAir = true;
+        @SerializedName("merge_biomes") public boolean mergeBiomes = true;
+        @SerializedName("merge_structures") public boolean mergeStructures = true;
+        @SerializedName("merge_block_entities") public boolean mergeBlockEntities = true;
+        @SerializedName("merge_entities") public boolean mergeEntities = false;
+        @SerializedName("merge_ticks") public boolean mergeTicks = true;
+        @SerializedName("rebuild_heightmaps") public boolean rebuildHeightmaps = true;
+        @SerializedName("rebuild_lighting") public boolean rebuildLighting = true;
+        @SerializedName("rebuild_poi") public boolean rebuildPoi = true;
+    }
+
+    public static final class Performance {
+        @SerializedName("max_inflight_chunks") public int maxInflightChunks = 64;
+        @SerializedName("generation_order") public String generationOrder = "morton";
+        @SerializedName("adaptive_concurrency") public boolean adaptiveConcurrency = true;
+    }
+
+    public static final class Safety {
+        public boolean backup = true;
+        @SerializedName("maintenance_mode") public boolean maintenanceMode = true;
+        @SerializedName("verify_after_merge") public boolean verifyAfterMerge = true;
+        @SerializedName("checkpoint_interval_seconds") public int checkpointIntervalSeconds = 30;
+    }
 
     public static Path root(MinecraftServer server) {
         return server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
@@ -48,8 +78,18 @@ public final class RegenerationPlan {
 
     public void validate() {
         ResourceLocation id = ResourceLocation.tryParse(dimension);
-        if (id == null || minY > maxY || !Set.of("existing", "csv").contains(selection)) {
-            throw new IllegalArgumentException("Invalid VWR plan");
+        if (id == null || regeneration == null || performance == null || safety == null
+                || regeneration.minY > regeneration.maxY
+                || (!"existing".equals(selection) && !"csv".equals(selection))
+                || (selection.equals("csv") && (csv == null || csv.isBlank()))
+                || !"shadow_world".equals(regeneration.strategy)
+                || !"morton".equals(performance.generationOrder)
+                || performance.maxInflightChunks < 1 || performance.maxInflightChunks > 64
+                || safety.checkpointIntervalSeconds < 1 || safety.checkpointIntervalSeconds > 3600
+                || !safety.backup || !safety.maintenanceMode || !safety.verifyAfterMerge
+                || !regeneration.rebuildHeightmaps || !regeneration.rebuildLighting || !regeneration.rebuildPoi
+) {
+            throw new IllegalArgumentException("Invalid or unsupported VWR plan settings");
         }
     }
 

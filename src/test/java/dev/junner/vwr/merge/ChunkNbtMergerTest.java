@@ -3,6 +3,7 @@ package dev.junner.vwr.merge;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,6 +54,16 @@ class ChunkNbtMergerTest {
         assertFalse(merged.contains("Heightmaps"));
         assertFalse(merged.contains("isLightOn"));
         assertFalse(merged.getList("sections", 10).getCompound(0).contains("SkyLight"));
+    }
+
+    @Test
+    void overwriteAirCanBeDisabled() {
+        CompoundTag original = chunk("minecraft:stone");
+        CompoundTag generated = chunk("minecraft:air");
+        CompoundTag merged = ChunkNbtMerger.merge(original, generated, 272, 287,
+                Map.of(), Map.of(), new MergeOptions(false, true, true, true, true, false));
+        CompoundTag states = merged.getList("sections", 10).getCompound(0).getCompound("block_states");
+        assertEquals("minecraft:stone", states.getList("palette", 10).getCompound(0).getString("Name"));
     }
 
     @Test

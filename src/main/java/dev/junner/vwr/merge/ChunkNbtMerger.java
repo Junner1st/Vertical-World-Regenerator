@@ -13,11 +13,11 @@ public final class ChunkNbtMerger {
     private ChunkNbtMerger() {}
 
     public static CompoundTag merge(CompoundTag original, CompoundTag generated, int minY, int maxY) {
-        return merge(original, generated, minY, maxY, Map.of(), Map.of());
+        return merge(original, generated, minY, maxY, Map.of(), Map.of(), MergeOptions.DEFAULT);
     }
 
     public static CompoundTag merge(CompoundTag original, CompoundTag generated, int minY, int maxY,
-                                    Map<String, Set<Long>> importedStarts, Map<String, Set<Long>> removedStarts) {
+                                    Map<String, Set<Long>> importedStarts, Map<String, Set<Long>> removedStarts, MergeOptions options) {
         if (minY > maxY || original.getInt("xPos") != generated.getInt("xPos")
                 || original.getInt("zPos") != generated.getInt("zPos")) {
             throw new IllegalArgumentException("Chunk coordinates or height range do not match");
@@ -37,18 +37,19 @@ public final class ChunkNbtMerger {
             int first = Math.max(0, minY - sectionY);
             int last = Math.min(15, maxY - sectionY);
             if (first > last) continue;
-            if (first == 0 && last == 15) {
+            if (first == 0 && last == 15 && options.overwriteAir() && options.mergeBiomes()) {
                 sections.put(sectionY, source.copy());
                 continue;
             }
             CompoundTag target = sections.get(sectionY);
             if (target == null) throw new IllegalArgumentException("Missing boundary section at Y " + sectionY);
             for (String key : new String[]{"block_states", "biomes"}) {
-                if (!target.contains(key, Tag.TAG_COMPOUND) || !source.contains(key, Tag.TAG_COMPOUND)) continue;
                 boolean biome = key.equals("biomes");
+                if (biome && !options.mergeBiomes()) continue;
+                if (!target.contains(key, Tag.TAG_COMPOUND) || !source.contains(key, Tag.TAG_COMPOUND)) continue;
                 int low = biome ? (first + 3) / 4 : first;
                 int high = biome ? last / 4 : last;
-                if (low <= high) target.put(key, PaletteMerge.merge(target.getCompound(key), source.getCompound(key), low, high, biome));
+                if (low <= high) target.put(key, PaletteMerge.merge(target.getCompound(key), source.getCompound(key), low, high, biome, options.overwriteAir()));
             }
         }
         ListTag output = new ListTag();
@@ -61,10 +62,12 @@ public final class ChunkNbtMerger {
             section.remove("SkyLight");
         }
         result.put("sections", output);
-        mergeYList(result, generated, "block_entities", minY, maxY);
-        mergeYList(result, generated, "block_ticks", minY, maxY);
-        mergeYList(result, generated, "fluid_ticks", minY, maxY);
-        StructureMerge.merge(result, generated, minY, maxY, importedStarts, removedStarts);
+        if (options.mergeBlockEntities()) mergeYList(result, generated, "block_entities", minY, maxY);
+        if (options.mergeTicks()) {
+            mergeYList(result, generated, "block_ticks", minY, maxY);
+            mergeYList(result, generated, "fluid_ticks", minY, maxY);
+        }
+        if (options.mergeStructures()) StructureMerge.merge(result, generated, minY, maxY, importedStarts, removedStarts);
         result.remove("Heightmaps");
         result.remove("isLightOn");
         return result;

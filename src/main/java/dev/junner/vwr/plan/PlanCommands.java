@@ -16,6 +16,8 @@ import dev.junner.vwr.job.GenerationManifest;
 import dev.junner.vwr.job.ServerJobEvents;
 import dev.junner.vwr.job.ShadowGenerationEvents;
 import dev.junner.vwr.job.RelightEvents;
+import dev.junner.vwr.merge.ChunkIntegrityVerifier;
+import dev.junner.vwr.merge.MergeOptions;
 import java.util.ArrayList;
 import java.nio.file.Files;
 
@@ -35,8 +37,8 @@ public final class PlanCommands {
                 .then(Commands.literal("height").then(Commands.argument("min", IntegerArgumentType.integer())
                         .then(Commands.argument("max", IntegerArgumentType.integer())
                                 .executes(ctx -> update(ctx.getSource(), plan -> {
-                                    plan.minY = IntegerArgumentType.getInteger(ctx, "min");
-                                    plan.maxY = IntegerArgumentType.getInteger(ctx, "max");
+                                    plan.regeneration.minY = IntegerArgumentType.getInteger(ctx, "min");
+                                    plan.regeneration.maxY = IntegerArgumentType.getInteger(ctx, "max");
                                 })))))
                 .then(Commands.literal("selection")
                         .then(Commands.literal("existing").executes(ctx -> update(ctx.getSource(), plan -> {
@@ -83,8 +85,17 @@ public final class PlanCommands {
             if (chunks.isEmpty()) throw new IOException("Selection is empty");
             GenerationManifest manifest = new GenerationManifest();
             manifest.dimension = plan.dimension;
-            manifest.minY = plan.minY;
-            manifest.maxY = plan.maxY;
+            manifest.minY = plan.regeneration.minY;
+            manifest.maxY = plan.regeneration.maxY;
+            manifest.maxInflightChunks = plan.performance.maxInflightChunks;
+            manifest.adaptiveConcurrency = plan.performance.adaptiveConcurrency;
+            manifest.checkpointSeconds = plan.safety.checkpointIntervalSeconds;
+            manifest.overwriteAir = plan.regeneration.overwriteAir;
+            manifest.mergeBiomes = plan.regeneration.mergeBiomes;
+            manifest.mergeStructures = plan.regeneration.mergeStructures;
+            manifest.mergeBlockEntities = plan.regeneration.mergeBlockEntities;
+            manifest.mergeTicks = plan.regeneration.mergeTicks;
+            manifest.mergeEntities = plan.regeneration.mergeEntities;
             manifest.chunks = new ArrayList<>(chunks);
             manifest.shadow = RegenerationPlan.root(server).getFileName() + "_vwr_shadow_" + System.currentTimeMillis();
             ServerJobEvents.schedule(server, plan, manifest);
@@ -106,17 +117,23 @@ public final class PlanCommands {
             if (!job.state.equals("verified") || job.relit != job.chunks.size()) {
                 throw new IOException("Job has not finished verification: " + job.state);
             }
-            if (job.backup.isBlank() || !Files.isDirectory(java.nio.file.Path.of(job.backup))) {
-                throw new IOException("Backup is missing");
+            var root = RegenerationPlan.root(server);
+            var backup = java.nio.file.Path.of(job.backup).toAbsolutePath().normalize();
+            if (!backup.getParent().equals(root) || !Files.isDirectory(backup)) {
+                throw new IOException("Backup is missing or outside the world directory");
+            }
+            if (job.shadow.isBlank() || job.shadow.contains("/") || job.shadow.contains("\\")) {
+                throw new IOException("Invalid shadow world name");
             }
             RegenerationPlan plan = new RegenerationPlan();
             plan.dimension = job.dimension;
-            var existing = RegionScanner.scan(plan.dimensionPath(server).resolve("region"));
-            if (!existing.containsAll(job.chunks)) throw new IOException("One or more merged chunks are missing");
-            source.sendSuccess(() -> Component.literal("VWR verified " + job.chunks.size()
-                    + " chunks; lighting completed and backup is present."), false);
+            var currentRegion = plan.dimensionPath(server).resolve("region");
+            server.saveAllChunks(true, true, false);
+            int verified = ChunkIntegrityVerifier.verifyRelit(currentRegion, job.chunks);
+            source.sendSuccess(() -> Component.literal("VWR verified " + verified
+                    + " relit chunks. Offline comparison: " + (job.offlineVerified ? "passed" : "not recorded") + "."), false);
             return 1;
-        } catch (IOException error) {
+        } catch (IOException | IllegalArgumentException error) {
             source.sendFailure(Component.literal("VWR: " + error.getMessage()));
             return 0;
         }
@@ -173,7 +190,7 @@ public final class PlanCommands {
     }
 
     private static void validateHeight(RegenerationPlan plan, int minBuildY, int maxBuildY) throws IOException {
-        if (plan.minY < minBuildY || plan.maxY >= maxBuildY) {
+        if (plan.regeneration.minY < minBuildY || plan.regeneration.maxY >= maxBuildY) {
             throw new IOException("Height must fit " + minBuildY + " through " + (maxBuildY - 1));
         }
     }
@@ -187,7 +204,7 @@ public final class PlanCommands {
             validateHeight(plan, level.getMinBuildHeight(), level.getMaxBuildHeight());
             int count = plan.selectedChunks(server).size();
             source.sendSuccess(() -> Component.literal("VWR preview: " + count + " chunks in " + dimension
-                    + ", Y " + plan.minY + " through " + plan.maxY + " (inclusive)."), false);
+                    + ", Y " + plan.regeneration.minY + " through " + plan.regeneration.maxY + " (inclusive)."), false);
             return count;
         } catch (IOException | IllegalArgumentException error) {
             source.sendFailure(Component.literal("VWR: " + error.getMessage()));
