@@ -1,0 +1,12 @@
+# Gradle
+.gradle/
+build/
+run/
+out/
+
+# vscode
+.vscode/
+
+# MAC
+.DS_Store
+Thumbs.db
