@@ -9,14 +9,7 @@ Vertical World Regenerator (VWR) migrates a selected height range of existing Mi
 - Enough free space for a temporary world and backups of affected region, entity, and POI files.
 - A test copy of the world for the first run with each world generation mod combination.
 
-Build and run the tests with:
-
-```sh
-./gradlew build
-./gradlew test
-```
-
-The mod JAR appears in `build/libs/`. Install the same VWR JAR and the same world generation mods in the server's `mods` directory. VWR copies the original `level.dat`, datapacks, and world metadata into a temporary sibling world. It launches the child server with the original Java command, so both worlds use the same mod and configuration directories.
+VWR copies the original `level.dat`, datapacks, and world metadata into a temporary sibling world. It launches the child server with the original Java command, so both worlds use the same mod and configuration directories.
 
 ## Commands
 
@@ -97,6 +90,14 @@ The first release supports the isolated process shadow world strategy and Morton
 VWR copies whole chunk sections where possible and merges individual blocks at unaligned Y boundaries. Biomes have 4-block vertical resolution, so a partial biome cell at a boundary stays from the original world. It merges block entities and scheduled ticks by Y. It imports structure starts whose pieces lie wholly inside the selected range, keeps original structures outside it, and rejects structures that cross a boundary or conflict under the same structure ID. Structure references to imported starts are added in selected and neighboring existing chunks; references to replaced starts are removed. These neighboring region files are also backed up. Unrelated chunk tags, including mod attachments, remain from the original chunk.
 
 The merge backs up affected region and POI files, and entity files when entity import is enabled. It also tracks affected chunks so rollback can remove newly created external `.mcc` files. It reads each written chunk back before advancing and compares block and biome values with the backup and generated world before restart. A passed comparison is recorded as `offlineVerified` in the job manifest. On a merge or comparison error, it restores the backup. On the next normal startup, chunk loading recalculates heightmaps and POI consistency, and VWR explicitly schedules lighting. Players are disconnected while maintenance is in progress. `/vwr verify` checks the relit saved chunks and reports whether the offline comparison was recorded; ordinary ticks can change blocks after that comparison. `/vwr rollback` restores the backup after the server releases its world lock. A failed job with a backup must be rolled back before another job can start.
+
+## Build & Test
+
+
+```sh
+./gradlew build
+./gradlew test
+```
 
 ## Validation
 
