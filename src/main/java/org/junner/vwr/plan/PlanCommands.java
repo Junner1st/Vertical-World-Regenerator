@@ -77,6 +77,8 @@ public final class PlanCommands {
                                 })))))
                 .then(Commands.literal("preview").executes(ctx -> preview(ctx.getSource())))
                 .then(Commands.literal("start").executes(ctx -> start(ctx.getSource())))
+                .then(Commands.literal("retry").then(Commands.literal("force")
+                        .executes(ctx -> retryMerge(ctx.getSource()))))
                 .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
                 .then(Commands.literal("rollback").executes(ctx -> rollback(ctx.getSource())))
                 .then(Commands.literal("pause").executes(ctx -> pause(ctx.getSource(), true)))
@@ -164,6 +166,23 @@ public final class PlanCommands {
             int verified = ChunkIntegrityVerifier.verifyRelit(currentRegion, backup, job.chunks);
             source.sendSuccess(() -> Component.literal("VWR verified " + verified
                     + " relit chunks. Offline comparison: " + (job.offlineVerified ? "passed" : "not recorded") + "."), false);
+            return 1;
+        } catch (IOException | IllegalArgumentException error) {
+            source.sendFailure(Component.literal("VWR: " + error.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int retryMerge(CommandSourceStack source) {
+        try {
+            MinecraftServer server = source.getServer();
+            if (!server.isDedicatedServer() || server.getPlayerList().getPlayerCount() != 0) {
+                throw new IOException("Forced merge requires a dedicated server with no connected players");
+            }
+            ServerJobEvents.scheduleMergeRetry(server);
+            source.sendSuccess(() -> Component.literal("VWR forced merge scheduled using the completed shadow world."
+                    + " The server is stopping; crossing structures will be reported in vwr-structure-conflicts.csv."), true);
+            server.halt(false);
             return 1;
         } catch (IOException | IllegalArgumentException error) {
             source.sendFailure(Component.literal("VWR: " + error.getMessage()));

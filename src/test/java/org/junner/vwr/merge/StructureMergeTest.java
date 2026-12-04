@@ -5,6 +5,7 @@ import net.minecraft.nbt.ListTag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,6 +27,19 @@ class StructureMergeTest {
     void rejectsCrossingStructure() {
         CompoundTag crossing = chunkWithStructure("vwr:crossing", 260, 280, 1L);
         assertThrows(IllegalArgumentException.class, () -> StructureMerge.startsInside(crossing, 272, 527));
+    }
+
+    @Test
+    void forcedMergePreservesOriginalCrossingStartAndReportsItsBounds() {
+        CompoundTag original = chunkWithStructure("vwr:original", 260, 280, 1L);
+        CompoundTag generated = chunkWithStructure("vwr:generated", 270, 290, 2L);
+        var conflicts = new ArrayList<StructureMerge.Conflict>();
+        assertTrue(StructureMerge.startsInside(generated, 272, 527, true, conflicts::add).isEmpty());
+        assertEquals("vwr:generated", conflicts.getFirst().id());
+        assertArrayEquals(new int[]{0, 270, 0, 15, 290, 15}, conflicts.getFirst().box());
+        StructureMerge.merge(original, generated, 272, 527, Map.of(), Map.of(), true);
+        assertTrue(original.getCompound("structures").getCompound("starts").contains("vwr:original"));
+        assertFalse(original.getCompound("structures").getCompound("starts").contains("vwr:generated"));
     }
 
     private static CompoundTag chunkWithStructure(String id, int low, int high, long reference) {

@@ -7,12 +7,20 @@ import net.minecraft.nbt.Tag;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** Accepts only whole structure starts contained inside or outside the migration range. */
 final class StructureMerge {
+    record Conflict(String id, String reason, int[] box) {}
+
     private StructureMerge() {}
 
     static Set<String> startsInside(CompoundTag chunk, int minY, int maxY) {
+        return startsInside(chunk, minY, maxY, false, ignored -> {});
+    }
+
+    static Set<String> startsInside(CompoundTag chunk, int minY, int maxY,
+                                    boolean allowCrossing, Consumer<Conflict> conflicts) {
         Set<String> inside = new HashSet<>();
         CompoundTag starts = chunk.getCompound("structures").getCompound("starts");
         for (String id : starts.getAllKeys()) {
@@ -21,14 +29,32 @@ final class StructureMerge {
             if (children.isEmpty()) continue;
             boolean anyInside = false;
             boolean anyOutside = false;
+            boolean crossing = false;
+            int[] bounds = null;
             for (Tag child : children) {
                 int[] box = ((CompoundTag) child).getIntArray("BB");
                 if (box.length != 6) throw new IllegalArgumentException("Structure piece has no bounding box: " + id);
+                if (bounds == null) bounds = box.clone();
+                else {
+                    for (int i = 0; i < 3; i++) {
+                        bounds[i] = Math.min(bounds[i], box[i]);
+                        bounds[i + 3] = Math.max(bounds[i + 3], box[i + 3]);
+                    }
+                }
                 if (box[1] >= minY && box[4] <= maxY) anyInside = true;
                 else if (box[4] < minY || box[1] > maxY) anyOutside = true;
-                else throw new IllegalArgumentException("Structure crosses the migration boundary: " + id);
+                else {
+                    crossing = true;
+                    if (!allowCrossing) throw new IllegalArgumentException("Structure crosses the migration boundary: " + id);
+                    conflicts.accept(new Conflict(id, "piece_crosses_boundary", box.clone()));
+                }
             }
-            if (anyInside && anyOutside) throw new IllegalArgumentException("Structure spans both sides of the migration boundary: " + id);
+            if (anyInside && anyOutside) {
+                if (!allowCrossing) throw new IllegalArgumentException("Structure spans both sides of the migration boundary: " + id);
+                conflicts.accept(new Conflict(id, "pieces_span_boundary", bounds));
+                crossing = true;
+            }
+            if (crossing) continue;
             if (anyInside) inside.add(id);
         }
         return inside;
@@ -36,12 +62,18 @@ final class StructureMerge {
 
     static void merge(CompoundTag target, CompoundTag source, int minY, int maxY,
                       Map<String, Set<Long>> imported, Map<String, Set<Long>> removed) {
+        merge(target, source, minY, maxY, imported, removed, false);
+    }
+
+    static void merge(CompoundTag target, CompoundTag source, int minY, int maxY,
+                      Map<String, Set<Long>> imported, Map<String, Set<Long>> removed,
+                      boolean allowCrossing) {
         CompoundTag targetStructures = target.getCompound("structures");
         CompoundTag sourceStructures = source.getCompound("structures");
         CompoundTag targetStarts = targetStructures.getCompound("starts");
         CompoundTag sourceStarts = sourceStructures.getCompound("starts");
-        Set<String> delete = startsInside(target, minY, maxY);
-        Set<String> add = startsInside(source, minY, maxY);
+        Set<String> delete = startsInside(target, minY, maxY, allowCrossing, ignored -> {});
+        Set<String> add = startsInside(source, minY, maxY, allowCrossing, ignored -> {});
         for (String id : delete) targetStarts.remove(id);
         for (String id : add) {
             if (targetStarts.contains(id)) throw new IllegalArgumentException("Conflicting structure starts: " + id);

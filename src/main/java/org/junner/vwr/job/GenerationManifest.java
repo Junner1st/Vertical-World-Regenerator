@@ -32,6 +32,7 @@ public final class GenerationManifest {
     public boolean mergeBlockEntities = true;
     public boolean mergeTicks = true;
     public boolean mergeEntities = false;
+    public boolean allowCrossingStructures = false;
     public boolean offlineVerified = false;
     public String backup = "";
     public String shadow = "";

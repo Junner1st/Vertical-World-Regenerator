@@ -67,7 +67,8 @@ public final class ChunkNbtMerger {
             mergeYList(result, generated, "block_ticks", minY, maxY);
             mergeYList(result, generated, "fluid_ticks", minY, maxY);
         }
-        if (options.mergeStructures()) StructureMerge.merge(result, generated, minY, maxY, importedStarts, removedStarts);
+        if (options.mergeStructures()) StructureMerge.merge(result, generated, minY, maxY, importedStarts,
+                removedStarts, options.allowCrossingStructures());
         result.remove("Heightmaps");
         result.remove("isLightOn");
         return result;

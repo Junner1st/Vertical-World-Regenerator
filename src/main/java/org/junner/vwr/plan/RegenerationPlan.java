@@ -109,7 +109,7 @@ public final class RegenerationPlan {
         return dimensionPath(root(server));
     }
 
-    private Path dimensionPath(Path root) {
+    public Path dimensionPath(Path root) {
         ResourceLocation id = ResourceLocation.parse(dimension);
         if (id.equals(Level.OVERWORLD.location())) return root;
         if (id.equals(Level.NETHER.location())) return root.resolve("DIM-1");

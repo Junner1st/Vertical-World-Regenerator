@@ -142,6 +142,64 @@ class OfflineMergerTest {
                 .getCompound("References").getLongArray("test:cross_region").length);
     }
 
+    @Test
+    void forcedMergeReportsCrossingStructureCoordinates() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        write(original, "minecraft:stone");
+        CompoundTag source = chunkAt(pos, "minecraft:air");
+        CompoundTag start = new CompoundTag();
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{2, 260, 4, 14, 280, 12});
+        ListTag children = new ListTag();
+        children.add(piece);
+        start.put("Children", children);
+        CompoundTag structures = new CompoundTag();
+        CompoundTag starts = new CompoundTag();
+        starts.put("test:crossing", start);
+        structures.put("starts", starts);
+        source.put("structures", structures);
+        writeAt(generated, pos, source);
+        MergeOptions forced = new MergeOptions(true, true, true, true, true, false, true);
+        Path backup = temp.resolve("backup");
+        assertEquals(1, OfflineMerger.merge(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 527, forced));
+        assertTrue(Files.readString(temp.resolve("vwr-structure-conflicts.csv"))
+                .contains("generated,test:crossing,piece_crosses_boundary,0,0,2,260,4,14,280,12"));
+        assertFalse(read(original).getCompound("structures").getCompound("starts").contains("test:crossing"));
+        assertEquals("minecraft:air", read(original).getList("sections", 10).getCompound(0)
+                .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+        OfflineMerger.restore(original, backup);
+        assertEquals("minecraft:stone", read(original).getList("sections", 10).getCompound(0)
+                .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+    }
+
+    @Test
+    void crossingStructureFailsBeforeCreatingBackupOrChangingOriginal() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        write(original, "minecraft:stone");
+        CompoundTag source = chunkAt(pos, "minecraft:air");
+        CompoundTag structures = new CompoundTag();
+        CompoundTag starts = new CompoundTag();
+        CompoundTag start = new CompoundTag();
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{2, 260, 4, 14, 280, 12});
+        ListTag children = new ListTag();
+        children.add(piece);
+        start.put("Children", children);
+        starts.put("test:crossing", start);
+        structures.put("starts", starts);
+        source.put("structures", structures);
+        writeAt(generated, pos, source);
+        Path backup = temp.resolve("backup");
+        assertThrows(IllegalArgumentException.class, () -> OfflineMerger.merge(original, generated, backup,
+                Set.of(new ChunkSelection(0, 0)), 272, 527));
+        assertFalse(Files.exists(backup));
+        assertEquals("minecraft:stone", read(original).getList("sections", 10).getCompound(0)
+                .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+    }
+
     private void writeEntity(Path directory, double y) throws IOException {
         CompoundTag root = new CompoundTag();
         ListTag entities = new ListTag();

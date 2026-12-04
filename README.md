@@ -23,6 +23,7 @@ All commands require operator permission level 2 or higher. `/vwr start` and `/v
 | `/vwr selection csv chunks.csv` | Select coordinates from a CSV inside the world directory. |
 | `/vwr preview` | Count selected chunks and validate the height range. |
 | `/vwr start` | Stop the server, create a shadow world, generate chunks, back up files, and merge. |
+| `/vwr retry force` | Reuse a completed shadow world and merge despite structures crossing the selected height boundary. Requires no connected players. |
 | `/vwr pause` | Pause generation or relighting in the currently running process. |
 | `/vwr resume` | Resume a paused generation or relighting job. |
 | `/vwr status` | Show the saved job state and generation progress. |
@@ -30,6 +31,8 @@ All commands require operator permission level 2 or higher. `/vwr start` and `/v
 | `/vwr rollback` | Stop the server and restore the affected region, entity, and POI files from backup. |
 
 The height range has no default. Set it explicitly for the selected dimension before `/vwr preview` or `/vwr start`. Plans saved by older versions must also run `/vwr height` again to confirm the range. The CSV format is `x,z`, with an optional `x,z` header, blank lines, and `#` comments. Only chunks with saved `minecraft:full` status are eligible. This prevents partially generated ProtoChunks from being treated as existing terrain.
+
+If a completed generation fails because a structure crosses the migration boundary, `/vwr retry force` reuses its shadow world without generating the chunks again. It preserves original crossing structure records and skips crossing generated structure records while still merging blocks in the selected height range. The forced merge writes the structure ID, starting chunk, and world-space piece bounds to `vwr-structure-conflicts.csv` in the selected dimension folder. Review the resulting structures in-game; pieces crossing the boundary may be visually incomplete.
 
 ## Typical workflow
 
