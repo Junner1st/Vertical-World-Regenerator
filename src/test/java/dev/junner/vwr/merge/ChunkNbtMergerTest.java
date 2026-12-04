@@ -1,0 +1,73 @@
+package dev.junner.vwr.merge;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ChunkNbtMergerTest {
+    private static CompoundTag chunk(String block) {
+        CompoundTag chunk = new CompoundTag();
+        chunk.putInt("xPos", -2);
+        chunk.putInt("zPos", 3);
+        chunk.putString("Status", "minecraft:full");
+        CompoundTag section = new CompoundTag();
+        section.putByte("Y", (byte) 17);
+        CompoundTag states = new CompoundTag();
+        ListTag palette = new ListTag();
+        CompoundTag state = new CompoundTag();
+        state.putString("Name", block);
+        palette.add(state);
+        states.put("palette", palette);
+        section.put("block_states", states);
+        CompoundTag biomes = new CompoundTag();
+        ListTag biomePalette = new ListTag();
+        biomePalette.add(StringTag.valueOf("minecraft:plains"));
+        biomes.put("palette", biomePalette);
+        section.put("biomes", biomes);
+        ListTag sections = new ListTag();
+        sections.add(section);
+        chunk.put("sections", sections);
+        chunk.put("block_entities", new ListTag());
+        chunk.put("block_ticks", new ListTag());
+        chunk.put("fluid_ticks", new ListTag());
+        chunk.putBoolean("isLightOn", true);
+        chunk.put("Heightmaps", new CompoundTag());
+        chunk.putString("custom_data", "retain");
+        return chunk;
+    }
+
+    @Test
+    void partialSectionKeepsLowerBlocksAndReplacesUpperBlocks() {
+        CompoundTag original = chunk("minecraft:stone");
+        CompoundTag generated = chunk("minecraft:air");
+        CompoundTag merged = ChunkNbtMerger.merge(original, generated, 273, 287);
+        CompoundTag states = merged.getList("sections", 10).getCompound(0).getCompound("block_states");
+        assertEquals(2, states.getList("palette", 10).size());
+        assertEquals(0, PaletteMergeTestAccess.read(states, 0, 4));
+        assertEquals(1, PaletteMergeTestAccess.read(states, 256, 4));
+        assertEquals("retain", merged.getString("custom_data"));
+        assertFalse(merged.contains("Heightmaps"));
+        assertFalse(merged.contains("isLightOn"));
+    }
+
+    @Test
+    void rejectsDifferentChunkCoordinates() {
+        CompoundTag original = chunk("minecraft:stone");
+        CompoundTag generated = chunk("minecraft:air");
+        generated.putInt("xPos", 99);
+        assertThrows(IllegalArgumentException.class, () -> ChunkNbtMerger.merge(original, generated, 272, 287));
+    }
+
+    private static final class PaletteMergeTestAccess {
+        static int read(CompoundTag tag, int index, int minimumBits) {
+            int size = tag.getList("palette", 10).size();
+            int bits = Math.max(minimumBits, 32 - Integer.numberOfLeadingZeros(size - 1));
+            int perLong = 64 / bits;
+            long word = tag.getLongArray("data")[index / perLong];
+            return (int) ((word >>> (index % perLong * bits)) & ((1L << bits) - 1));
+        }
+    }
+}

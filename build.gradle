@@ -116,6 +116,7 @@ configurations {
 }
 
 dependencies {
+    testImplementation files(sourceSets.main.compileClasspath)
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     // Example optional mod dependency with JEI
