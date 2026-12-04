@@ -40,6 +40,7 @@ public final class PlanCommands {
                                 .executes(ctx -> update(ctx.getSource(), plan -> {
                                     plan.regeneration.minY = IntegerArgumentType.getInteger(ctx, "min");
                                     plan.regeneration.maxY = IntegerArgumentType.getInteger(ctx, "max");
+                                    plan.regeneration.heightSelected = true;
                                 })))))
                 .then(Commands.literal("selection")
                         .then(Commands.literal("existing").executes(ctx -> update(ctx.getSource(), plan -> {
@@ -191,6 +192,7 @@ public final class PlanCommands {
     }
 
     private static void validateHeight(RegenerationPlan plan, int minBuildY, int maxBuildY) throws IOException {
+        plan.requireHeightRange();
         if (plan.regeneration.minY < minBuildY || plan.regeneration.maxY >= maxBuildY) {
             throw new IOException("Height must fit " + minBuildY + " through " + (maxBuildY - 1));
         }

@@ -25,7 +25,7 @@ All commands require operator permission level 2 or higher. `/vwr start` and `/v
 | Command | Action |
 | --- | --- |
 | `/vwr world minecraft:overworld` | Select the dimension. |
-| `/vwr height 272 527` | Select an inclusive Y range. |
+| `/vwr height <min_y> <max_y>` | Select an inclusive Y range. |
 | `/vwr selection existing` | Select every fully generated chunk in the dimension. |
 | `/vwr selection csv chunks.csv` | Select coordinates from a CSV inside the world directory. |
 | `/vwr preview` | Count selected chunks and validate the height range. |
@@ -36,13 +36,13 @@ All commands require operator permission level 2 or higher. `/vwr start` and `/v
 | `/vwr verify` | Confirm saved chunks, lighting, heightmaps, and preserved mod attachment keys after restart. |
 | `/vwr rollback` | Stop the server and restore the affected region, entity, and POI files from backup. |
 
-The CSV format is `x,z`, with an optional `x,z` header, blank lines, and `#` comments. Only chunks with saved `minecraft:full` status are eligible. This prevents partially generated ProtoChunks from being treated as existing terrain.
+The height range has no default. Set it explicitly for the selected dimension before `/vwr preview` or `/vwr start`. Plans saved by older versions must also run `/vwr height` again to confirm the range. The CSV format is `x,z`, with an optional `x,z` header, blank lines, and `#` comments. Only chunks with saved `minecraft:full` status are eligible. This prevents partially generated ProtoChunks from being treated as existing terrain.
 
 ## Typical workflow
 
 ```text
 /vwr world minecraft:overworld
-/vwr height 272 527
+/vwr height <min_y> <max_y>
 /vwr selection existing
 /vwr preview
 /vwr start
@@ -62,8 +62,7 @@ VWR writes `vwr-plan.json` inside the world directory. Commands update its dimen
   "selection": "existing",
   "csv": "",
   "regeneration": {
-    "min_y": 272,
-    "max_y": 527,
+    "height_selected": false,
     "strategy": "shadow_world",
     "overwrite_air": true,
     "merge_biomes": true,
@@ -88,6 +87,8 @@ VWR writes `vwr-plan.json` inside the world directory. Commands update its dimen
   }
 }
 ```
+
+`/vwr height` writes `min_y`, `max_y`, and `height_selected: true` into the plan. If editing the JSON manually, set all three fields before previewing or starting a job.
 
 The first release supports the isolated process shadow world strategy and Morton generation order. `max_inflight_chunks` bounds how many chunks VWR requests in one server tick; Minecraft handles the underlying world generation workers. Adaptive concurrency also respects the server tick time budget. Backups, maintenance mode, verification, and rebuilding heightmaps, lighting, and POI are required safety steps. Disabling them is rejected. Biomes, structures, block entities, scheduled ticks, and generated entities can be included or omitted. Generated entities are omitted by default; original entities are always kept. With `overwrite_air: false`, generated air leaves original blocks in place.
 

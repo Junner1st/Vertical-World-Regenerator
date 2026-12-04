@@ -27,8 +27,9 @@ public final class RegenerationPlan {
     public Safety safety = new Safety();
 
     public static final class Regeneration {
-        @SerializedName("min_y") public int minY = 272;
-        @SerializedName("max_y") public int maxY = 527;
+        @SerializedName("min_y") public Integer minY;
+        @SerializedName("max_y") public Integer maxY;
+        @SerializedName("height_selected") public boolean heightSelected;
         public String strategy = "shadow_world";
         @SerializedName("overwrite_air") public boolean overwriteAir = true;
         @SerializedName("merge_biomes") public boolean mergeBiomes = true;
@@ -82,7 +83,8 @@ public final class RegenerationPlan {
     public void validate() {
         ResourceLocation id = dimension == null ? null : ResourceLocation.tryParse(dimension);
         if (id == null || regeneration == null || performance == null || safety == null
-                || regeneration.minY > regeneration.maxY
+                || (regeneration.minY == null) != (regeneration.maxY == null)
+                || (regeneration.minY != null && regeneration.minY > regeneration.maxY)
                 || (!"existing".equals(selection) && !"csv".equals(selection))
                 || (selection.equals("csv") && (csv == null || csv.isBlank()))
                 || !"shadow_world".equals(regeneration.strategy)
@@ -93,6 +95,12 @@ public final class RegenerationPlan {
                 || !regeneration.rebuildHeightmaps || !regeneration.rebuildLighting || !regeneration.rebuildPoi
 ) {
             throw new IllegalArgumentException("Invalid or unsupported VWR plan settings");
+        }
+    }
+
+    public void requireHeightRange() {
+        if (!regeneration.heightSelected || regeneration.minY == null) {
+            throw new IllegalArgumentException("Set height with /vwr height <min_y> <max_y> before preview or start");
         }
     }
 

@@ -9,13 +9,41 @@ class RegenerationPlanTest {
     private final Gson gson = new Gson();
 
     @Test
-    void writesTheDocumentedNestedConfiguration() {
+    void omitsHeightUntilItIsExplicitlyConfigured() {
         RegenerationPlan plan = new RegenerationPlan();
         String json = gson.toJson(plan);
-        assertTrue(json.contains("\"min_y\":272"));
+        assertFalse(json.contains("\"min_y\""));
+        assertFalse(json.contains("\"max_y\""));
         assertTrue(json.contains("\"max_inflight_chunks\":64"));
         assertTrue(json.contains("\"checkpoint_interval_seconds\":30"));
-        assertEquals(272, gson.fromJson(json, RegenerationPlan.class).regeneration.minY);
+        RegenerationPlan restored = gson.fromJson(json, RegenerationPlan.class);
+        restored.validate();
+        assertThrows(IllegalArgumentException.class, restored::requireHeightRange);
+    }
+
+    @Test
+    void acceptsAnExplicitHeightRange() {
+        RegenerationPlan plan = new RegenerationPlan();
+        plan.regeneration.minY = 64;
+        plan.regeneration.maxY = 80;
+        plan.regeneration.heightSelected = true;
+        plan.validate();
+        plan.requireHeightRange();
+        assertEquals(64, gson.fromJson(gson.toJson(plan), RegenerationPlan.class).regeneration.minY);
+    }
+
+    @Test
+    void rejectsAPartialHeightRange() {
+        RegenerationPlan plan = new RegenerationPlan();
+        plan.regeneration.minY = 64;
+        assertThrows(IllegalArgumentException.class, plan::validate);
+    }
+
+    @Test
+    void requiresLegacyPlansToConfirmTheirSavedHeight() {
+        RegenerationPlan plan = gson.fromJson("{\"regeneration\":{\"min_y\":272,\"max_y\":527}}", RegenerationPlan.class);
+        plan.validate();
+        assertThrows(IllegalArgumentException.class, plan::requireHeightRange);
     }
 
     @Test
