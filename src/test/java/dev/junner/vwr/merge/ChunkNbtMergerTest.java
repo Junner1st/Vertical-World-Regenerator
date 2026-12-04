@@ -67,6 +67,19 @@ class ChunkNbtMergerTest {
     }
 
     @Test
+    void partialTopBiomeCellStaysFromOriginalWorld() {
+        CompoundTag original = chunk("minecraft:stone");
+        CompoundTag generated = chunk("minecraft:air");
+        generated.getList("sections", 10).getCompound(0).getCompound("biomes")
+                .getList("palette", 8).set(0, StringTag.valueOf("minecraft:desert"));
+        CompoundTag merged = ChunkNbtMerger.merge(original, generated, 272, 286);
+        CompoundTag biomes = merged.getList("sections", 10).getCompound(0).getCompound("biomes");
+        ListTag palette = biomes.getList("palette", 8);
+        assertEquals("minecraft:desert", palette.getString(PaletteMergeTestAccess.read(biomes, 32, 1, 8)));
+        assertEquals("minecraft:plains", palette.getString(PaletteMergeTestAccess.read(biomes, 48, 1, 8)));
+    }
+
+    @Test
     void rejectsDifferentChunkCoordinates() {
         CompoundTag original = chunk("minecraft:stone");
         CompoundTag generated = chunk("minecraft:air");
@@ -76,7 +89,12 @@ class ChunkNbtMergerTest {
 
     private static final class PaletteMergeTestAccess {
         static int read(CompoundTag tag, int index, int minimumBits) {
-            int size = tag.getList("palette", 10).size();
+            return read(tag, index, minimumBits, 10);
+        }
+
+        static int read(CompoundTag tag, int index, int minimumBits, int paletteTag) {
+            int size = tag.getList("palette", paletteTag).size();
+            if (size == 1) return 0;
             int bits = Math.max(minimumBits, 32 - Integer.numberOfLeadingZeros(size - 1));
             int perLong = 64 / bits;
             long word = tag.getLongArray("data")[index / perLong];

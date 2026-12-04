@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -58,6 +59,11 @@ public final class OfflineMerger {
         Set<String> selectedRegions = new TreeSet<>();
         for (ChunkSelection chunk : selected) selectedRegions.add(regionName(chunk));
         Files.createDirectories(backup);
+        StringBuilder affected = new StringBuilder("x,z\n");
+        for (ChunkSelection chunk : new TreeSet<>(backedUpChunks)) {
+            affected.append(chunk.x()).append(',').append(chunk.z()).append('\n');
+        }
+        Files.writeString(backup.resolve("affected-chunks.csv"), affected, StandardCharsets.UTF_8);
         Set<String> regions = new TreeSet<>();
         for (ChunkSelection chunk : backedUpChunks) regions.add(regionName(chunk));
         Path originalPoi = originalRegion.getParent().resolve("poi");
@@ -127,10 +133,13 @@ public final class OfflineMerger {
 
     public static void restore(Path regionDirectory, Path backup) throws IOException {
         if (!Files.isDirectory(backup)) throw new IOException("Backup does not exist: " + backup);
+        Set<ChunkSelection> affected = readAffectedChunks(backup);
         try (var files = Files.list(backup)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
-                Files.copy(file, regionDirectory.resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
                 String name = file.getFileName().toString();
+                if (!name.matches("r\\.-?\\d+\\.-?\\d+\\.mca")
+                        && !name.matches("c\\.-?\\d+\\.-?\\d+\\.mcc")) continue;
+                Files.copy(file, regionDirectory.resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
                 if (name.startsWith("r.") && name.endsWith(".mca")) {
                     Path poiDirectory = regionDirectory.getParent().resolve("poi");
                     Path backedUpPoi = backup.resolve("poi").resolve(name);
@@ -156,6 +165,14 @@ public final class OfflineMerger {
                 }
             }
         }
+        for (ChunkSelection chunk : affected) {
+            String name = "c." + chunk.x() + "." + chunk.z() + ".mcc";
+            if (!Files.isRegularFile(backup.resolve(name))) Files.deleteIfExists(regionDirectory.resolve(name));
+            Path entityBackup = backup.resolve("entities");
+            if (Files.isDirectory(entityBackup) && !Files.isRegularFile(entityBackup.resolve(name))) {
+                Files.deleteIfExists(regionDirectory.getParent().resolve("entities").resolve(name));
+            }
+        }
         Path entityBackup = backup.resolve("entities");
         if (Files.isDirectory(entityBackup)) {
             try (var files = Files.list(entityBackup)) {
@@ -166,6 +183,23 @@ public final class OfflineMerger {
                 }
             }
         }
+    }
+
+    private static Set<ChunkSelection> readAffectedChunks(Path backup) throws IOException {
+        Path file = backup.resolve("affected-chunks.csv");
+        if (!Files.isRegularFile(file)) return Set.of(); // Backups created by older VWR versions.
+        Set<ChunkSelection> result = new HashSet<>();
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            if (line.equals("x,z") || line.isBlank()) continue;
+            String[] values = line.split(",", -1);
+            if (values.length != 2) throw new IOException("Invalid affected-chunks backup list");
+            try {
+                result.add(new ChunkSelection(Integer.parseInt(values[0]), Integer.parseInt(values[1])));
+            } catch (NumberFormatException error) {
+                throw new IOException("Invalid affected-chunks backup coordinates", error);
+            }
+        }
+        return result;
     }
 
     private static void mergeEntities(Path originalDirectory, Path generatedDirectory, Set<String> regions,

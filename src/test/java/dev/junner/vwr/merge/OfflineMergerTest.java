@@ -42,8 +42,11 @@ class OfflineMergerTest {
         assertThrows(IOException.class, () -> ChunkIntegrityVerifier.verifyRelit(original, Set.of(new ChunkSelection(0, 0))));
         assertEquals("minecraft:air", read(original).getList("sections", 10).getCompound(0)
                 .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
+        Files.writeString(original.resolve("c.0.0.mcc"), "new external chunk data");
         Files.writeString(poi.resolve("r.0.0.mca"), "changed poi");
         OfflineMerger.restore(original, backup);
+        assertFalse(Files.exists(original.resolve("c.0.0.mcc")));
+        assertFalse(Files.exists(original.resolve("affected-chunks.csv")));
         assertEquals("original poi", Files.readString(poi.resolve("r.0.0.mca")));
         assertEquals("minecraft:stone", read(original).getList("sections", 10).getCompound(0)
                 .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
@@ -65,7 +68,9 @@ class OfflineMergerTest {
         OfflineMerger.merge(original, generatedTerrain, backup, Set.of(new ChunkSelection(0, 0)), 272, 319,
                 new MergeOptions(true, true, true, true, true, true));
         assertEquals(2, readEntity(originalEntities).getList("Entities", 10).size());
+        Files.writeString(originalEntities.resolve("c.0.0.mcc"), "new external entity data");
         OfflineMerger.restore(original, backup);
+        assertFalse(Files.exists(originalEntities.resolve("c.0.0.mcc")));
         assertEquals(1, readEntity(originalEntities).getList("Entities", 10).size());
         assertEquals(50.0, readEntity(originalEntities).getList("Entities", 10).getCompound(0).getList("Pos", 6).getDouble(1));
     }

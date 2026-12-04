@@ -48,7 +48,7 @@ public final class ChunkNbtMerger {
                 if (biome && !options.mergeBiomes()) continue;
                 if (!target.contains(key, Tag.TAG_COMPOUND) || !source.contains(key, Tag.TAG_COMPOUND)) continue;
                 int low = biome ? (first + 3) / 4 : first;
-                int high = biome ? last / 4 : last;
+                int high = biome ? Math.floorDiv(last - 3, 4) : last;
                 if (low <= high) target.put(key, PaletteMerge.merge(target.getCompound(key), source.getCompound(key), low, high, biome, options.overwriteAir()));
             }
         }
