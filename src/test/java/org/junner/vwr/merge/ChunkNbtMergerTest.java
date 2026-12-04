@@ -4,6 +4,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import java.util.Map;
+import java.util.List;
+import java.util.Set;
+import org.junner.vwr.plan.ChunkSelection;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -85,6 +88,49 @@ class ChunkNbtMergerTest {
         CompoundTag generated = chunk("minecraft:air");
         generated.putInt("xPos", 99);
         assertThrows(IllegalArgumentException.class, () -> ChunkNbtMerger.merge(original, generated, 272, 287));
+    }
+
+    @Test
+    void erosionImportsOnlyNonAirInsideCrossingPieceBelowBoundary() {
+        CompoundTag original = chunk("minecraft:stone");
+        CompoundTag generated = chunk("minecraft:air");
+        addSection(original, 16, "minecraft:stone");
+        addSection(generated, 16, "minecraft:air");
+        CompoundTag states = generated.getList("sections", 10).getCompound(1).getCompound("block_states");
+        CompoundTag gold = new CompoundTag();
+        gold.putString("Name", "minecraft:gold_block");
+        states.getList("palette", 10).add(gold);
+        long[] data = new long[256];
+        data[64] = 1; // Y=260, local X=0, local Z=0.
+        states.putLongArray("data", data);
+        ChunkSelection pos = new ChunkSelection(-2, 3);
+        ErosionFootprint footprint = new ErosionFootprint(Set.of(pos), Set.of(pos), Map.of(pos,
+                List.of(new int[]{-32, 260, 48, -31, 287, 48})));
+        MergeOptions options = new MergeOptions(true, true, true, true, true, false, true, true);
+        CompoundTag merged = ChunkNbtMerger.merge(original, generated, 272, 287,
+                Map.of(), Map.of(), options, footprint);
+        CompoundTag result = merged.getList("sections", 10).getCompound(0).getCompound("block_states");
+        ListTag palette = result.getList("palette", 10);
+        assertEquals("minecraft:gold_block", palette.getCompound(PaletteMergeTestAccess.read(result, 1024, 4)).getString("Name"));
+        assertEquals("minecraft:stone", palette.getCompound(PaletteMergeTestAccess.read(result, 1025, 4)).getString("Name"));
+        assertEquals("minecraft:stone", palette.getCompound(PaletteMergeTestAccess.read(result, 1026, 4)).getString("Name"));
+        CompoundTag upper = merged.getList("sections", 10).getCompound(1).getCompound("block_states");
+        ListTag upperPalette = upper.getList("palette", 10);
+        assertEquals("minecraft:stone", upperPalette.getCompound(PaletteMergeTestAccess.read(upper, 0, 4)).getString("Name"));
+        assertEquals("minecraft:air", upperPalette.getCompound(PaletteMergeTestAccess.read(upper, 2, 4)).getString("Name"));
+    }
+
+    private static void addSection(CompoundTag chunk, int sectionY, String block) {
+        CompoundTag section = new CompoundTag();
+        section.putByte("Y", (byte) sectionY);
+        CompoundTag states = new CompoundTag();
+        ListTag palette = new ListTag();
+        CompoundTag state = new CompoundTag();
+        state.putString("Name", block);
+        palette.add(state);
+        states.put("palette", palette);
+        section.put("block_states", states);
+        chunk.getList("sections", 10).add(section);
     }
 
     private static final class PaletteMergeTestAccess {

@@ -33,6 +33,7 @@ public final class GenerationManifest {
     public boolean mergeTicks = true;
     public boolean mergeEntities = false;
     public boolean allowCrossingStructures = false;
+    public String structureConflictMode = "fail";
     public boolean offlineVerified = false;
     public String backup = "";
     public String shadow = "";
@@ -47,6 +48,9 @@ public final class GenerationManifest {
                     || manifest.chunks == null
                     || manifest.chunks.isEmpty() || manifest.completed < 0 || manifest.completed > manifest.chunks.size() || manifest.minY > manifest.maxY || manifest.relit < 0 || manifest.relit > manifest.chunks.size()
                     || manifest.maxInflightChunks < 1 || manifest.maxInflightChunks > 64
+                    || (!"fail".equals(manifest.structureConflictMode)
+                        && !"force".equals(manifest.structureConflictMode)
+                        && !"erode".equals(manifest.structureConflictMode))
                     || manifest.checkpointSeconds < 1 || manifest.checkpointSeconds > 3600) {
                 throw new IOException("Invalid VWR generation manifest");
             }

@@ -4,6 +4,7 @@ import org.junner.vwr.VerticalWorldRegenerator;
 import org.junner.vwr.merge.OfflineMerger;
 import org.junner.vwr.merge.MergeOptions;
 import org.junner.vwr.merge.ChunkIntegrityVerifier;
+import org.junner.vwr.merge.ErosionFootprint;
 import org.junner.vwr.plan.RegenerationPlan;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -76,6 +77,7 @@ public final class ServerJobEvents {
         job.backup = "";
         job.error = "";
         job.allowCrossingStructures = true;
+        job.structureConflictMode = "force";
         job.state = "retry_pending";
         job.write(path);
         retryManifest = path;
@@ -168,13 +170,22 @@ public final class ServerJobEvents {
         if (shadowDimension == null) throw new IOException("Dimension path escapes the original world");
         MergeOptions options = new MergeOptions(manifest.overwriteAir, manifest.mergeBiomes, manifest.mergeStructures,
                 manifest.mergeBlockEntities, manifest.mergeTicks, manifest.mergeEntities,
-                manifest.allowCrossingStructures);
+                manifest.allowCrossingStructures, "erode".equals(manifest.structureConflictMode));
+        ErosionFootprint footprint = options.erodeCrossingStructures()
+                ? ErosionFootprint.scan(originalRegion, shadowDimension, manifest.chunks, manifest.minY, manifest.maxY)
+                : new ErosionFootprint(java.util.Set.copyOf(manifest.chunks),
+                        java.util.Set.copyOf(manifest.chunks), java.util.Map.of());
+        if (footprint.chunks().size() != manifest.chunks.size()) {
+            manifest.chunks = new java.util.ArrayList<>(new java.util.TreeSet<>(footprint.chunks()));
+            manifest.completed = manifest.chunks.size();
+            manifest.write(path);
+        }
         int merged = OfflineMerger.merge(originalRegion, shadowDimension, backup,
-                manifest.chunks, manifest.minY, manifest.maxY, options);
+                footprint, manifest.minY, manifest.maxY, options);
         if (merged != manifest.chunks.size()) throw new IOException("Incomplete region merge");
         try {
             int verified = ChunkIntegrityVerifier.verifyMerged(originalRegion, shadowDimension,
-                    backup, manifest.chunks, manifest.minY, manifest.maxY, options);
+                    backup, manifest.chunks, manifest.minY, manifest.maxY, options, footprint);
             if (verified != merged) throw new IOException("Incomplete offline chunk verification");
         } catch (IOException | RuntimeException failure) {
             OfflineMerger.restore(originalRegion, backup);

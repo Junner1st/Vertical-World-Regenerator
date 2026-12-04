@@ -21,11 +21,13 @@ class GenerationManifestTest {
         job.dimension = "minecraft:overworld";
         job.chunks = List.of(new ChunkSelection(-1, 4), new ChunkSelection(0, 0));
         job.completed = 1;
+        job.structureConflictMode = "erode";
         job.write(path);
         GenerationManifest restored = GenerationManifest.read(path);
         assertEquals(1, restored.completed);
         assertEquals(job.chunks, restored.chunks);
         assertEquals("minecraft:overworld", restored.dimension);
+        assertEquals("erode", restored.structureConflictMode);
     }
 
     @Test

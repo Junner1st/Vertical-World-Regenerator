@@ -40,23 +40,55 @@ public final class OfflineMerger {
 
     public static int merge(Path originalRegion, Path generatedRegion, Path backup, Collection<ChunkSelection> selected,
                             int minY, int maxY, MergeOptions options) throws IOException {
+        ErosionFootprint footprint = options.erodeCrossingStructures()
+                ? ErosionFootprint.scan(originalRegion, generatedRegion, selected, minY, maxY)
+                : new ErosionFootprint(Set.copyOf(selected), Set.copyOf(selected), Map.of());
+        return merge(originalRegion, generatedRegion, backup, footprint, minY, maxY, options);
+    }
+
+    public static int merge(Path originalRegion, Path generatedRegion, Path backup, ErosionFootprint footprint,
+                            int minY, int maxY, MergeOptions options) throws IOException {
         if (minY > maxY || Files.exists(backup)) throw new IOException("Invalid height range or backup already exists");
+        Collection<ChunkSelection> selected = footprint.chunks();
         RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
         Set<ChunkSelection> selectedSet = new HashSet<>(selected);
         List<String> conflicts = new ArrayList<>();
         conflicts.add("source,id,reason,start_chunk_x,start_chunk_z,min_x,min_y,min_z,max_x,max_y,max_z");
         Map<String, Set<Long>> imported = options.mergeStructures()
-                ? collectStarts(generatedRegion, selected, minY, maxY, info,
-                        options.allowCrossingStructures(), "generated", conflicts) : Map.of();
+                ? collectStarts(generatedRegion, footprint.requested(), minY, maxY, info,
+                        options.allowCrossingStructures(), options.erodeCrossingStructures(), "generated", conflicts) : Map.of();
         Map<String, Set<Long>> removed = options.mergeStructures()
-                ? collectStarts(originalRegion, selected, minY, maxY, info,
-                        options.allowCrossingStructures(), "original", conflicts) : Map.of();
+                ? collectStarts(originalRegion, footprint.requested(), minY, maxY, info,
+                        options.allowCrossingStructures(), false, "original", conflicts) : Map.of();
         Map<ChunkSelection, Map<String, Set<Long>>> importedReferences = options.mergeStructures()
-                ? collectReferenceFootprint(generatedRegion, selected, minY, maxY, info,
-                        options.allowCrossingStructures()) : Map.of();
+                ? collectReferenceFootprint(generatedRegion, footprint.requested(), minY, maxY, info,
+                        options.allowCrossingStructures(), options.erodeCrossingStructures()) : Map.of();
         Map<ChunkSelection, Map<String, Set<Long>>> removedReferences = options.mergeStructures()
-                ? collectReferenceFootprint(originalRegion, selected, minY, maxY, info,
-                        options.allowCrossingStructures()) : Map.of();
+                ? collectReferenceFootprint(originalRegion, footprint.requested(), minY, maxY, info,
+                        options.allowCrossingStructures(), false) : Map.of();
+        if (options.mergeStructures() && options.erodeCrossingStructures()) {
+            Map<String, Set<Long>> originalCrossing = collectStarts(originalRegion, footprint.requested(), minY, maxY,
+                    info, true, true, "original", new ArrayList<>());
+            for (var entry : originalCrossing.entrySet()) {
+                for (long start : entry.getValue()) {
+                    if (imported.getOrDefault(entry.getKey(), Set.of()).contains(start)) {
+                        removed.computeIfAbsent(entry.getKey(), ignored -> new HashSet<>()).add(start);
+                    }
+                }
+            }
+            Map<ChunkSelection, Map<String, Set<Long>>> allOriginalReferences = collectReferenceFootprint(
+                    originalRegion, footprint.requested(), minY, maxY, info, true, true);
+            for (var entry : allOriginalReferences.entrySet()) {
+                for (var refs : entry.getValue().entrySet()) {
+                    for (long start : refs.getValue()) {
+                        if (removed.getOrDefault(refs.getKey(), Set.of()).contains(start)) {
+                            removedReferences.computeIfAbsent(entry.getKey(), ignored -> new HashMap<>())
+                                    .computeIfAbsent(refs.getKey(), ignored -> new HashSet<>()).add(start);
+                        }
+                    }
+                }
+            }
+        }
         if (options.allowCrossingStructures()) {
             Files.write(originalRegion.getParent().resolve("vwr-structure-conflicts.csv"), conflicts, StandardCharsets.UTF_8);
         }
@@ -119,7 +151,8 @@ public final class OfflineMerger {
                         CompoundTag oldTag = read(original, pos);
                         CompoundTag newTag = read(generated, pos);
                         if (oldTag == null || newTag == null) throw new IOException("Missing selected chunk " + pos);
-                        CompoundTag merged = ChunkNbtMerger.merge(oldTag, newTag, minY, maxY, imported, removed, options);
+                        CompoundTag merged = ChunkNbtMerger.merge(oldTag, newTag, minY, maxY, imported, removed,
+                                options, footprint);
                         try (DataOutputStream output = original.getChunkDataOutputStream(pos)) {
                             NbtIo.write(merged, output);
                         }
@@ -133,7 +166,8 @@ public final class OfflineMerger {
                 mergeReferences(originalRegion, referenceNeighbors, importedReferences, removedReferences, info);
             }
             if (options.mergeEntities()) {
-                mergeEntities(originalEntities, generatedEntities, selectedRegions, selected, minY, maxY);
+                mergeEntities(originalEntities, generatedEntities, selectedRegions,
+                        options.erodeCrossingStructures() ? footprint.requested() : selected, minY, maxY);
             }
             return completed;
         } catch (IOException | RuntimeException failure) {
@@ -240,7 +274,7 @@ public final class OfflineMerger {
 
     private static Map<ChunkSelection, Map<String, Set<Long>>> collectReferenceFootprint(
             Path directory, Collection<ChunkSelection> selected, int minY, int maxY,
-            RegionStorageInfo info, boolean allowCrossing) throws IOException {
+            RegionStorageInfo info, boolean allowCrossing, boolean includeCrossing) throws IOException {
         Map<ChunkSelection, Map<String, Set<Long>>> footprint = new HashMap<>();
         Set<String> regions = new TreeSet<>();
         for (ChunkSelection chunk : selected) regions.add(regionName(chunk));
@@ -251,7 +285,7 @@ public final class OfflineMerger {
                     CompoundTag tag = read(region, new ChunkPos(chunk.x(), chunk.z()));
                     if (tag == null) throw new IOException("Missing selected chunk " + chunk);
                     CompoundTag starts = tag.getCompound("structures").getCompound("starts");
-                    for (String id : StructureMerge.startsInside(tag, minY, maxY, allowCrossing, ignored -> {})) {
+                    for (String id : StructureMerge.startsInside(tag, minY, maxY, allowCrossing, includeCrossing, ignored -> {})) {
                         ListTag children = starts.getCompound(id).getList("Children", Tag.TAG_COMPOUND);
                         for (Tag entry : children) {
                             int[] box = ((CompoundTag) entry).getIntArray("BB");
@@ -316,7 +350,7 @@ public final class OfflineMerger {
 
     private static Map<String, Set<Long>> collectStarts(Path directory, Collection<ChunkSelection> selected,
                                                           int minY, int maxY, RegionStorageInfo info,
-                                                          boolean allowCrossing, String source,
+                                                          boolean allowCrossing, boolean includeCrossing, String source,
                                                           List<String> conflicts) throws IOException {
         Map<String, Set<Long>> starts = new HashMap<>();
         Set<String> regions = new TreeSet<>();
@@ -328,7 +362,7 @@ public final class OfflineMerger {
                     ChunkPos pos = new ChunkPos(chunk.x(), chunk.z());
                     CompoundTag tag = read(region, pos);
                     if (tag == null) throw new IOException("Missing selected chunk " + pos);
-                    for (String id : StructureMerge.startsInside(tag, minY, maxY, allowCrossing, conflict -> {
+                    for (String id : StructureMerge.startsInside(tag, minY, maxY, allowCrossing, includeCrossing, conflict -> {
                         int[] box = conflict.box();
                         conflicts.add(source + "," + conflict.id() + "," + conflict.reason() + ","
                                 + chunk.x() + "," + chunk.z() + "," + box[0] + "," + box[1] + ","

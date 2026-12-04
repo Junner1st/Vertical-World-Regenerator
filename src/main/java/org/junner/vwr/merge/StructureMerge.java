@@ -21,6 +21,11 @@ final class StructureMerge {
 
     static Set<String> startsInside(CompoundTag chunk, int minY, int maxY,
                                     boolean allowCrossing, Consumer<Conflict> conflicts) {
+        return startsInside(chunk, minY, maxY, allowCrossing, false, conflicts);
+    }
+
+    static Set<String> startsInside(CompoundTag chunk, int minY, int maxY,
+                                    boolean allowCrossing, boolean includeCrossing, Consumer<Conflict> conflicts) {
         Set<String> inside = new HashSet<>();
         CompoundTag starts = chunk.getCompound("structures").getCompound("starts");
         for (String id : starts.getAllKeys()) {
@@ -54,7 +59,10 @@ final class StructureMerge {
                 conflicts.accept(new Conflict(id, "pieces_span_boundary", bounds));
                 crossing = true;
             }
-            if (crossing) continue;
+            if (crossing) {
+                if (includeCrossing) inside.add(id);
+                continue;
+            }
             if (anyInside) inside.add(id);
         }
         return inside;
@@ -68,12 +76,25 @@ final class StructureMerge {
     static void merge(CompoundTag target, CompoundTag source, int minY, int maxY,
                       Map<String, Set<Long>> imported, Map<String, Set<Long>> removed,
                       boolean allowCrossing) {
+        merge(target, source, minY, maxY, imported, removed, allowCrossing, false);
+    }
+
+    static void merge(CompoundTag target, CompoundTag source, int minY, int maxY,
+                      Map<String, Set<Long>> imported, Map<String, Set<Long>> removed,
+                      boolean allowCrossing, boolean erode) {
+        merge(target, source, minY, maxY, imported, removed, allowCrossing, erode, true);
+    }
+
+    static void merge(CompoundTag target, CompoundTag source, int minY, int maxY,
+                      Map<String, Set<Long>> imported, Map<String, Set<Long>> removed,
+                      boolean allowCrossing, boolean erode, boolean mergeStarts) {
         CompoundTag targetStructures = target.getCompound("structures");
         CompoundTag sourceStructures = source.getCompound("structures");
         CompoundTag targetStarts = targetStructures.getCompound("starts");
         CompoundTag sourceStarts = sourceStructures.getCompound("starts");
-        Set<String> delete = startsInside(target, minY, maxY, allowCrossing, ignored -> {});
-        Set<String> add = startsInside(source, minY, maxY, allowCrossing, ignored -> {});
+        Set<String> delete = mergeStarts ? startsInside(target, minY, maxY, allowCrossing, ignored -> {}) : new HashSet<>();
+        Set<String> add = mergeStarts ? startsInside(source, minY, maxY, allowCrossing, erode, ignored -> {}) : Set.of();
+        if (erode) for (String id : add) if (targetStarts.contains(id)) delete.add(id);
         for (String id : delete) targetStarts.remove(id);
         for (String id : add) {
             if (targetStarts.contains(id)) throw new IllegalArgumentException("Conflicting structure starts: " + id);

@@ -64,4 +64,19 @@ class RegenerationPlanTest {
         RegenerationPlan plan = gson.fromJson("{\"dimension\":null}", RegenerationPlan.class);
         assertThrows(IllegalArgumentException.class, plan::validate);
     }
+
+    @Test
+    void validatesStructureConflictModes() {
+        RegenerationPlan plan = new RegenerationPlan();
+        assertTrue(gson.toJson(plan).contains("\"structure_conflict_mode\":\"fail\""));
+        for (String mode : new String[]{"fail", "force", "erode"}) {
+            plan.regeneration.structureConflictMode = mode;
+            plan.validate();
+        }
+        plan.regeneration.structureConflictMode = "unknown";
+        assertThrows(IllegalArgumentException.class, plan::validate);
+        plan.regeneration.structureConflictMode = "erode";
+        plan.regeneration.mergeStructures = false;
+        assertThrows(IllegalArgumentException.class, plan::validate);
+    }
 }

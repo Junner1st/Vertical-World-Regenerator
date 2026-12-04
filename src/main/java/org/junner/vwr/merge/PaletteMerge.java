@@ -6,6 +6,7 @@ import net.minecraft.nbt.Tag;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 /** Handles the compact, non-crossing-long palette layout used by 1.21.1 chunk sections. */
 final class PaletteMerge {
@@ -13,6 +14,11 @@ final class PaletteMerge {
 
     static CompoundTag merge(CompoundTag original, CompoundTag generated, int firstY, int lastY,
                              boolean biome, boolean overwriteAir) {
+        return merge(original, generated, firstY, lastY, biome, overwriteAir, ignored -> false);
+    }
+
+    static CompoundTag merge(CompoundTag original, CompoundTag generated, int firstY, int lastY,
+                             boolean biome, boolean overwriteAir, IntPredicate erode) {
         int size = biome ? 64 : 4096;
         int width = biome ? 4 : 16;
         int minimumBits = biome ? 1 : 4;
@@ -20,12 +26,13 @@ final class PaletteMerge {
         int[] values = new int[size];
         for (int i = 0; i < size; i++) {
             int y = i / (width * width);
-            boolean inside = y >= firstY && y <= lastY;
+            boolean intrusive = !biome && erode.test(i);
+            boolean inside = (y >= firstY && y <= lastY) || intrusive;
             CompoundTag owner = inside ? generated : original;
             ListTag ownerPalette = owner.getList("palette", biome ? Tag.TAG_STRING : Tag.TAG_COMPOUND);
             int index = read(owner, i, minimumBits, ownerPalette.size());
             Tag value = ownerPalette.get(index);
-            if (inside && !biome && !overwriteAir && isAir((CompoundTag) value)) {
+            if (inside && !biome && (!overwriteAir || intrusive) && isAir((CompoundTag) value)) {
                 ownerPalette = original.getList("palette", Tag.TAG_COMPOUND);
                 value = ownerPalette.get(read(original, i, minimumBits, ownerPalette.size()));
             }
@@ -53,6 +60,13 @@ final class PaletteMerge {
     private static boolean isAir(CompoundTag state) {
         String name = state.getString("Name");
         return name.equals("minecraft:air") || name.equals("minecraft:cave_air") || name.equals("minecraft:void_air");
+    }
+
+    static boolean isAirAt(CompoundTag section, int index) {
+        if (section == null || !section.contains("block_states", Tag.TAG_COMPOUND)) return true;
+        CompoundTag states = section.getCompound("block_states");
+        ListTag palette = states.getList("palette", Tag.TAG_COMPOUND);
+        return isAir(palette.getCompound(read(states, index, 4, palette.size())));
     }
 
     private static int read(CompoundTag states, int index, int minimumBits, int paletteSize) {

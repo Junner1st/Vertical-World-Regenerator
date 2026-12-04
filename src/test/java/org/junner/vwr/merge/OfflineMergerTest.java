@@ -200,6 +200,83 @@ class OfflineMergerTest {
                 .getCompound("block_states").getList("palette", 10).getCompound(0).getString("Name"));
     }
 
+    @Test
+    void erosionExpandsToNeighborAndRollbackRestoresBothChunks() throws IOException {
+        Path original = Files.createDirectory(temp.resolve("original"));
+        Path generated = Files.createDirectory(temp.resolve("generated"));
+        ChunkPos neighbor = new ChunkPos(1, 0);
+        CompoundTag oldStart = chunkAt(pos, "minecraft:stone");
+        CompoundTag oldNeighbor = chunkAt(neighbor, "minecraft:stone");
+        addSection(oldStart, 16, "minecraft:stone");
+        addSection(oldNeighbor, 16, "minecraft:stone");
+        writeAt(original, pos, oldStart);
+        writeAt(original, neighbor, oldNeighbor);
+        CompoundTag newStart = chunkAt(pos, "minecraft:air");
+        CompoundTag newNeighbor = chunkAt(neighbor, "minecraft:air");
+        addSection(newStart, 16, "minecraft:gold_block");
+        addSection(newNeighbor, 16, "minecraft:gold_block");
+        CompoundTag piece = new CompoundTag();
+        piece.putIntArray("BB", new int[]{14, 260, 0, 17, 280, 0});
+        ListTag children = new ListTag();
+        children.add(piece);
+        CompoundTag start = new CompoundTag();
+        start.put("Children", children);
+        CompoundTag starts = new CompoundTag();
+        starts.put("test:intrusion", start);
+        CompoundTag structures = new CompoundTag();
+        structures.put("starts", starts);
+        newStart.put("structures", structures);
+        writeAt(generated, pos, newStart);
+        writeAt(generated, neighbor, newNeighbor);
+
+        ErosionFootprint footprint = ErosionFootprint.scan(original, generated,
+                Set.of(new ChunkSelection(0, 0)), 272, 287);
+        assertEquals(Set.of(new ChunkSelection(0, 0), new ChunkSelection(1, 0)), footprint.chunks());
+        MergeOptions erosion = new MergeOptions(true, true, true, true, true, false, true, true);
+        Path backup = temp.resolve("backup");
+        assertEquals(2, OfflineMerger.merge(original, generated, backup, footprint, 272, 287, erosion));
+        assertTrue(readAt(original, pos).getCompound("structures").getCompound("starts").contains("test:intrusion"));
+        assertEquals(2, ChunkIntegrityVerifier.verifyMerged(original, generated, backup,
+                footprint.chunks(), 272, 287, erosion, footprint));
+        assertEquals("minecraft:gold_block", blockAt(readAt(original, neighbor), 16, 4, 0, 0));
+        assertEquals("minecraft:stone", blockAt(readAt(original, neighbor), 16, 4, 2, 0));
+        assertEquals("minecraft:stone", blockAt(readAt(original, neighbor), 17, 0, 0, 0));
+        assertEquals("minecraft:stone", blockAt(readAt(original, neighbor), 17, 0, 2, 0));
+        assertEquals("minecraft:air", blockAt(readAt(original, pos), 17, 0, 2, 0));
+        OfflineMerger.restore(original, backup);
+        assertEquals("minecraft:stone", blockAt(readAt(original, neighbor), 16, 4, 0, 0));
+        assertFalse(readAt(original, pos).getCompound("structures").getCompound("starts").contains("test:intrusion"));
+    }
+
+    private static String blockAt(CompoundTag chunk, int sectionY, int localY, int localX, int localZ) {
+        for (net.minecraft.nbt.Tag tag : chunk.getList("sections", 10)) {
+            CompoundTag section = (CompoundTag) tag;
+            if (section.getByte("Y") != sectionY) continue;
+            CompoundTag states = section.getCompound("block_states");
+            ListTag palette = states.getList("palette", 10);
+            if (palette.size() == 1) return palette.getCompound(0).getString("Name");
+            int bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(palette.size() - 1));
+            int index = localY * 256 + localZ * 16 + localX;
+            int perLong = 64 / bits;
+            int value = (int) ((states.getLongArray("data")[index / perLong] >>> ((index % perLong) * bits)) & ((1L << bits) - 1));
+            return palette.getCompound(value).getString("Name");
+        }
+        throw new AssertionError("Missing section " + sectionY);
+    }
+
+    private static void addSection(CompoundTag chunk, int sectionY, String block) {
+        CompoundTag section = new CompoundTag();
+        section.putByte("Y", (byte) sectionY);
+        CompoundTag states = new CompoundTag();
+        ListTag palette = new ListTag();
+        CompoundTag state = new CompoundTag();
+        state.putString("Name", block);
+        palette.add(state);
+        states.put("palette", palette);
+        section.put("block_states", states);
+        chunk.getList("sections", 10).add(section);
+    }
+
     private void writeEntity(Path directory, double y) throws IOException {
         CompoundTag root = new CompoundTag();
         ListTag entities = new ListTag();

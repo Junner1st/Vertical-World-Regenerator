@@ -28,6 +28,14 @@ public final class ChunkIntegrityVerifier {
     public static int verifyMerged(Path currentRegion, Path generatedRegion, Path backup,
                              Collection<ChunkSelection> chunks, int minY, int maxY,
                              MergeOptions options) throws IOException {
+        if (options.erodeCrossingStructures()) throw new IllegalArgumentException("Erosion verification requires its footprint");
+        return verifyMerged(currentRegion, generatedRegion, backup, chunks, minY, maxY, options,
+                new ErosionFootprint(Set.copyOf(chunks), Set.copyOf(chunks), Map.of()));
+    }
+
+    public static int verifyMerged(Path currentRegion, Path generatedRegion, Path backup,
+                             Collection<ChunkSelection> chunks, int minY, int maxY,
+                             MergeOptions options, ErosionFootprint footprint) throws IOException {
         RegionStorageInfo info = new RegionStorageInfo("vwr", Level.OVERWORLD, "chunk");
         Map<String, Set<ChunkSelection>> grouped = new TreeMap<>();
         for (ChunkSelection chunk : chunks) {
@@ -48,7 +56,7 @@ public final class ChunkIntegrityVerifier {
                     if (currentTag == null || generatedTag == null || originalTag == null) {
                         throw new IOException("Missing chunk during verification: " + pos);
                     }
-                    verifyChunk(originalTag, generatedTag, currentTag, minY, maxY, options, pos, false);
+                    verifyChunk(originalTag, generatedTag, currentTag, minY, maxY, options, pos, false, footprint);
                     verified++;
                 }
             }
@@ -58,12 +66,13 @@ public final class ChunkIntegrityVerifier {
 
     static void verifyChunk(CompoundTag original, CompoundTag generated, CompoundTag current,
                             int minY, int maxY, MergeOptions options, ChunkPos pos) throws IOException {
-        verifyChunk(original, generated, current, minY, maxY, options, pos, true);
+        verifyChunk(original, generated, current, minY, maxY, options, pos, true,
+                new ErosionFootprint(Set.of(), Set.of(), Map.of()));
     }
 
     private static void verifyChunk(CompoundTag original, CompoundTag generated, CompoundTag current,
                                     int minY, int maxY, MergeOptions options, ChunkPos pos,
-                                    boolean requireLighting) throws IOException {
+                                    boolean requireLighting, ErosionFootprint footprint) throws IOException {
         Tag originalAttachments = original.get("neoforge:attachments");
         if (originalAttachments != null && !originalAttachments.equals(current.get("neoforge:attachments"))) {
             throw new IOException("Original mod attachments changed in " + pos);
@@ -74,6 +83,7 @@ public final class ChunkIntegrityVerifier {
         Map<Integer, CompoundTag> oldSections = sections(original);
         Map<Integer, CompoundTag> newSections = sections(generated);
         Map<Integer, CompoundTag> currentSections = sections(current);
+        ChunkSelection selectedChunk = new ChunkSelection(pos.x, pos.z);
         Set<Integer> sectionYs = new HashSet<>(oldSections.keySet());
         sectionYs.addAll(newSections.keySet());
         sectionYs.addAll(currentSections.keySet());
@@ -83,11 +93,16 @@ public final class ChunkIntegrityVerifier {
             PaletteView currentBlocks = PaletteView.of(currentSections.get(sectionY), "block_states", false);
             for (int localY = 0; localY < 16; localY++) {
                 int y = sectionY * 16 + localY;
-                boolean inside = y >= minY && y <= maxY;
+                boolean inside = (!options.erodeCrossingStructures() || footprint.requested().contains(selectedChunk))
+                        && y >= minY && y <= maxY;
                 for (int horizontal = 0; horizontal < 256; horizontal++) {
                     int index = localY * 256 + horizontal;
-                    Tag expected = inside ? newBlocks.value(index) : oldBlocks.value(index);
-                    if (inside && !options.overwriteAir() && isAir(expected)) expected = oldBlocks.value(index);
+                    int x = pos.x * 16 + horizontal % 16;
+                    int z = pos.z * 16 + horizontal / 16;
+                    boolean intrusive = options.erodeCrossingStructures()
+                            && footprint.contains(selectedChunk, x, y, z);
+                    Tag expected = inside || intrusive ? newBlocks.value(index) : oldBlocks.value(index);
+                    if ((intrusive || inside && !options.overwriteAir()) && isAir(expected)) expected = oldBlocks.value(index);
                     if (!expected.equals(currentBlocks.value(index))) {
                         throw new IOException("Block mismatch in " + pos + " at Y " + y + ", horizontal index " + horizontal);
                     }
@@ -98,7 +113,9 @@ public final class ChunkIntegrityVerifier {
             PaletteView currentBiomes = PaletteView.of(currentSections.get(sectionY), "biomes", true);
             for (int localY = 0; localY < 4; localY++) {
                 int low = sectionY * 16 + localY * 4;
-                boolean inside = options.mergeBiomes() && low >= minY && low + 3 <= maxY;
+                boolean inside = options.mergeBiomes()
+                        && (!options.erodeCrossingStructures() || footprint.requested().contains(selectedChunk))
+                        && low >= minY && low + 3 <= maxY;
                 PaletteView expected = inside ? newBiomes : oldBiomes;
                 if (expected.isMissing() || currentBiomes.isMissing()) continue;
                 for (int horizontal = 0; horizontal < 16; horizontal++) {

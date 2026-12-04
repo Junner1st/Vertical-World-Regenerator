@@ -130,6 +130,8 @@ public final class PlanCommands {
             manifest.mergeBlockEntities = plan.regeneration.mergeBlockEntities;
             manifest.mergeTicks = plan.regeneration.mergeTicks;
             manifest.mergeEntities = plan.regeneration.mergeEntities;
+            manifest.structureConflictMode = plan.regeneration.structureConflictMode;
+            manifest.allowCrossingStructures = !"fail".equals(plan.regeneration.structureConflictMode);
             manifest.chunks = new ArrayList<>(chunks);
             manifest.shadow = RegenerationPlan.root(server).getFileName() + "_vwr_shadow_" + System.currentTimeMillis();
             ServerJobEvents.schedule(server, plan, manifest);
@@ -225,7 +227,8 @@ public final class PlanCommands {
             if (!Files.isRegularFile(file)) throw new IOException("No VWR job has been started");
             GenerationManifest job = GenerationManifest.read(file);
             source.sendSuccess(() -> Component.literal("VWR " + job.state + ": " + job.completed + "/"
-                    + job.chunks.size() + " shadow chunks. " + job.error), false);
+                    + job.chunks.size() + " shadow chunks, " + job.relit + "/"
+                    + job.chunks.size() + " relit chunks. " + job.error), false);
             return 1;
         } catch (IOException error) {
             source.sendFailure(Component.literal("VWR: " + error.getMessage()));

@@ -1,6 +1,6 @@
 # Vertical World Regenerator
 
-Vertical World Regenerator (VWR) migrates a selected height range of existing Minecraft chunks to new world generation on NeoForge 1.21.1. It generates matching chunks in a temporary server, merges them after the original server closes, then rebuilds lighting and point of interest data when the original server restarts. The original terrain outside the selected height range and player data are preserved.
+Vertical World Regenerator (VWR) migrates a selected height range of existing Minecraft chunks to new world generation on NeoForge 1.21.1. It generates matching chunks in a temporary server, merges them after the original server closes, then rebuilds lighting and point of interest data when the original server restarts. Player data is preserved. The `erode` structure mode can change blocks outside the selected height range where crossing structures extend.
 
 ## Requirements
 
@@ -26,13 +26,23 @@ All commands require operator permission level 2 or higher. `/vwr start` and `/v
 | `/vwr retry force` | Reuse a completed shadow world and merge despite structures crossing the selected height boundary. Requires no connected players. |
 | `/vwr pause` | Pause generation or relighting in the currently running process. |
 | `/vwr resume` | Resume a paused generation or relighting job. |
-| `/vwr status` | Show the saved job state and generation progress. |
+| `/vwr status` | Show the saved job state, shadow generation count, and relighting count. |
 | `/vwr verify` | Confirm saved chunks, lighting, heightmaps, and preserved mod attachment keys after restart. |
 | `/vwr rollback` | Stop the server and restore the affected region, entity, and POI files from backup. |
 
 The height range has no default. Set it explicitly for the selected dimension before `/vwr preview` or `/vwr start`. Plans saved by older versions must also run `/vwr height` again to confirm the range. The CSV format is `x,z`, with an optional `x,z` header, blank lines, and `#` comments. Only chunks with saved `minecraft:full` status are eligible. This prevents partially generated ProtoChunks from being treated as existing terrain.
 
 If a completed generation fails because a structure crosses the migration boundary, `/vwr retry force` reuses its shadow world without generating the chunks again. It preserves original crossing structure records and skips crossing generated structure records while still merging blocks in the selected height range. The forced merge writes the structure ID, starting chunk, and world-space piece bounds to `vwr-structure-conflicts.csv` in the selected dimension folder. Review the resulting structures in-game; pieces crossing the boundary may be visually incomplete.
+
+Set `regeneration.structure_conflict_mode` in `vwr-plan.json` before `/vwr start` to choose the behavior in advance:
+
+| Value | Behavior |
+| --- | --- |
+| `fail` | Default. Stop without changing the world if a structure crosses the height boundary. |
+| `force` | Merge selected heights, cut crossing structures at the boundary, and report conflicts. |
+| `erode` | Import whole crossing structure records. Inside each crossing structure piece, generated non-air blocks replace original blocks at any height; generated air preserves original blocks. The selected height range outside those pieces follows normal merge settings. Neighboring chunks touched by the pieces are included and backed up. |
+
+`erode` requires every touched chunk to be fully generated in both worlds; otherwise the merge stops before writing the original world. Its scope is each structure piece's saved bounding box, which may also contain generated terrain. Check the backup and resulting structures before discarding the shadow world.
 
 ## Typical workflow
 
@@ -45,6 +55,8 @@ If a completed generation fails because a structure crosses the migration bounda
 ```
 
 After `/vwr start`, the original server remains stopped while a temporary server generates the selected chunks. The child process writes to `vwr-shadow.log` in the original world directory. The parent merges only after the child exits and the original world's session lock is released. Restart the original server to finish relighting, then run `/vwr status` and `/vwr verify`. The job manifest is `vwr-job.json` in the original world directory. Keep the backup until the migrated world has been checked in game.
+
+RCON can run `vwr status` while the server process is running. It cannot report the offline merge while the original server is stopped. During relighting, the status command shows `relit/total` chunks; the same fields are saved in `vwr-job.json`.
 
 The child server uses an ephemeral game port. If RCON is configured, its `/vwr pause`, `/vwr resume`, and `/vwr status` commands can be used while generation runs. Progress is also written to `vwr-job.json` at the configured checkpoint interval. The original server's commands are unavailable while it is stopped.
 
@@ -60,6 +72,7 @@ VWR writes `vwr-plan.json` inside the world directory. Commands update its dimen
   "regeneration": {
     "height_selected": false,
     "strategy": "shadow_world",
+    "structure_conflict_mode": "fail",
     "overwrite_air": true,
     "merge_biomes": true,
     "merge_structures": true,
@@ -90,7 +103,7 @@ The first release supports the isolated process shadow world strategy and Morton
 
 ## Merge and recovery behavior
 
-VWR copies whole chunk sections where possible and merges individual blocks at unaligned Y boundaries. Biomes have 4-block vertical resolution, so a partial biome cell at a boundary stays from the original world. It merges block entities and scheduled ticks by Y. It imports structure starts whose pieces lie wholly inside the selected range, keeps original structures outside it, and rejects structures that cross a boundary or conflict under the same structure ID. Structure references to imported starts are added in selected and neighboring existing chunks; references to replaced starts are removed. These neighboring region files are also backed up. Unrelated chunk tags, including mod attachments, remain from the original chunk.
+VWR copies whole chunk sections where possible and merges individual blocks at unaligned Y boundaries. Biomes have 4-block vertical resolution, so a partial biome cell at a boundary stays from the original world. It merges block entities and scheduled ticks by Y; `erode` also considers their positions within crossing structure pieces. In `fail` mode, it imports structure starts whose pieces lie wholly inside the selected range, keeps original structures outside it, and rejects structures that cross a boundary or conflict under the same structure ID. `force` cuts crossing structures; `erode` imports their complete starts and extends non-air block merging into their piece boxes. Structure references to imported starts are added in selected and neighboring existing chunks; references to replaced starts are removed. These neighboring region files are also backed up. Unrelated chunk tags, including mod attachments, remain from the original chunk.
 
 The merge backs up affected region and POI files, and entity files when entity import is enabled. It also tracks affected chunks so rollback can remove newly created external `.mcc` files. It reads each written chunk back before advancing and compares block and biome values with the backup and generated world before restart. A passed comparison is recorded as `offlineVerified` in the job manifest. On a merge or comparison error, it restores the backup. On the next normal startup, chunk loading recalculates heightmaps and POI consistency, and VWR explicitly schedules lighting. Players are disconnected while maintenance is in progress. `/vwr verify` checks the relit saved chunks and reports whether the offline comparison was recorded; ordinary ticks can change blocks after that comparison. `/vwr rollback` restores the backup after the server releases its world lock. A failed job with a backup must be rolled back before another job can start.
 

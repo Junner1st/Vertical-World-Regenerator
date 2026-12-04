@@ -32,6 +32,7 @@ public final class RegenerationPlan {
         @SerializedName("max_y") public Integer maxY;
         @SerializedName("height_selected") public boolean heightSelected;
         public String strategy = "shadow_world";
+        @SerializedName("structure_conflict_mode") public String structureConflictMode = "fail";
         @SerializedName("overwrite_air") public boolean overwriteAir = true;
         @SerializedName("merge_biomes") public boolean mergeBiomes = true;
         @SerializedName("merge_structures") public boolean mergeStructures = true;
@@ -89,6 +90,10 @@ public final class RegenerationPlan {
                 || (!"existing".equals(selection) && !"csv".equals(selection))
                 || (selection.equals("csv") && (csv == null || csv.isBlank()))
                 || !"shadow_world".equals(regeneration.strategy)
+                || (!"fail".equals(regeneration.structureConflictMode)
+                    && !"force".equals(regeneration.structureConflictMode)
+                    && !"erode".equals(regeneration.structureConflictMode))
+                || ("erode".equals(regeneration.structureConflictMode) && !regeneration.mergeStructures)
                 || !"morton".equals(performance.generationOrder)
                 || performance.maxInflightChunks < 1 || performance.maxInflightChunks > 64
                 || safety.checkpointIntervalSeconds < 1 || safety.checkpointIntervalSeconds > 3600
